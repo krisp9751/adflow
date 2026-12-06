@@ -1,6 +1,8 @@
 ! This is a special function that is sued to alloc derivative values
 ! in blockpointers_d for use with the AD code.
 module adjointUtils
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 
 contains
 
@@ -43,8 +45,8 @@ contains
 #ifndef USE_COMPLEX
         use masterRoutines, only: block_res_state_d
 #endif
-#include <petsc/finclude/petsc.h>
-        use petsc
+#include <petsc/finclude/petscksp.h>
+        use petscksp
         implicit none
 
         ! PETSc Matrix Variable
@@ -1301,8 +1303,8 @@ contains
         use constants
         use communication, only: adflow_comm_world
         use utils, only: EChk, setPointers
-#include <petsc/finclude/petsc.h>
-        use petsc
+#include <petsc/finclude/petscksp.h>
+        use petscksp
         implicit none
 
         Mat matrix
@@ -1404,8 +1406,8 @@ contains
         use constants
         use utils, only: ECHk
         use inputADjoint, only: GMRESOrthogType
-#include <petsc/finclude/petsc.h>
-        use petsc
+#include <petsc/finclude/petscksp.h>
+        use petscksp
         implicit none
 
         ! Input Params
@@ -1571,8 +1573,8 @@ contains
         use amg, only: amgOuterIts, amgASMOverlapFine, amgASMOverlapCoarse, amgMatrixOrdering, &
                        setupShellPC, destroyShellPC, applyShellPC, &
                        amgFillLevelFine, amgFillLevelCoarse, amgLocalPreConItsFine, amgLocalPreConItsCoarse
-#include <petsc/finclude/petsc.h>
-        use petsc
+#include <petsc/finclude/petscksp.h>
+        use petscksp
         implicit none
 
         ! Inputs
@@ -1723,8 +1725,8 @@ contains
         use inputTimeSpectral, only: nTimeIntervalsSpectral
         use utils, only: setPointers, EChk
         use sorting, only: unique
-#include <petsc/finclude/petsc.h>
-        use petsc
+#include <petsc/finclude/petscksp.h>
+        use petscksp
         implicit none
 
         ! Subroutine Arguments

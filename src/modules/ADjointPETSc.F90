@@ -4,8 +4,8 @@ module ADjointPETSc
     !      solution of the discrete adjoint equations.
     !
     use constants
-#include <petsc/finclude/petsc.h>
-    use petsc
+#include <petsc/finclude/petscksp.h>
+    use petscksp
     implicit none
 
     Mat dRdWT, dRdWPreT

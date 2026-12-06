@@ -3434,6 +3434,245 @@ contains
     end subroutine utauWF
 
 #ifndef USE_TAPENADE
+    subroutine utauWF_dw(rFilv)
+        !
+        !       utauWF_dw applies the exact same wall-function shear stress
+        !       correction as utauWF, adding directly into dw (multiplied by
+        !       max(iblank, 0)) for callers such as blocketteResCore that
+        !       already summed fw into dw inside blockettes.
+        !
+        use constants
+        use blockPointers, only: si, sj, sk, dw, rlv, d2wall, w, BCData, viscSubFace, &
+                                 ie, je, ke, il, jl, kl, nViscBocos, BCFaceID, iblank
+        use inputPhysics, only: wallFunctions
+        use turbCurveFits, only: curveUpRe
+        implicit none
+        !
+        !      Subroutine argument.
+        !
+        real(kind=realType), intent(in) :: rFilv
+        !
+        !      Local variables.
+        !
+        integer(kind=intType) :: i, j, nn
+
+        real(kind=realType) :: fact, rblank
+        real(kind=realType) :: tauxx, tauyy, tauzz
+        real(kind=realType) :: tauxy, tauxz, tauyz
+        real(kind=realType) :: rbar, ubar, vbar, wbar, vvx, vvy, vvz
+        real(kind=realType) :: fmx, fmy, fmz, frhoe
+        real(kind=realType) :: veln, velnx, velny, velnz, tx, ty, tz
+        real(kind=realType) :: veltx, velty, veltz, veltmag
+        real(kind=realType) :: txnx, txny, txnz, tynx, tyny, tynz
+        real(kind=realType) :: tznx, tzny, tznz
+        real(kind=realType) :: tautn, tauWall, utau, re
+
+        real(kind=realType), dimension(:, :, :), pointer :: ww1, ww2
+        real(kind=realType), dimension(:, :, :), pointer :: ss, rres
+        real(kind=realType), dimension(:, :, :), pointer :: norm
+        real(kind=realType), dimension(:, :), pointer :: rrlv2, dd2Wall2
+        integer(kind=intType), dimension(:, :), pointer :: ib
+
+        if (.not. wallFunctions) return
+
+        viscSubfaces: do nn = 1, nViscBocos
+
+            select case (BCFaceID(nn))
+
+            case (iMin)
+                fact = -one
+                ss => si(1, :, :, :); rres => dw(2, 1:, 1:, :)
+                ww2 => w(2, 1:, 1:, :); ww1 => w(1, 1:, 1:, :)
+                dd2Wall2 => d2Wall(2, :, :); rrlv2 => rlv(2, 1:, 1:)
+                ib => iblank(2, 1:, 1:)
+
+            case (iMax)
+                fact = one
+                ss => si(il, :, :, :); rres => dw(il, 1:, 1:, :)
+                ww2 => w(il, 1:, 1:, :); ww1 => w(ie, 1:, 1:, :)
+                dd2Wall2 => d2Wall(il, :, :); rrlv2 => rlv(il, 1:, 1:)
+                ib => iblank(il, 1:, 1:)
+
+            case (jMin)
+                fact = -one
+                ss => sj(:, 1, :, :); rres => dw(1:, 2, 1:, :)
+                ww2 => w(1:, 2, 1:, :); ww1 => w(1:, 1, 1:, :)
+                dd2Wall2 => d2Wall(:, 2, :); rrlv2 => rlv(1:, 2, 1:)
+                ib => iblank(1:, 2, 1:)
+
+            case (jMax)
+                fact = one
+                ss => sj(:, jl, :, :); rres => dw(1:, jl, 1:, :)
+                ww2 => w(1:, jl, 1:, :); ww1 => w(1:, je, 1:, :)
+                dd2Wall2 => d2Wall(:, jl, :); rrlv2 => rlv(1:, jl, 1:)
+                ib => iblank(1:, jl, 1:)
+
+            case (kMin)
+                fact = -one
+                ss => sk(:, :, 1, :); rres => dw(1:, 1:, 2, :)
+                ww2 => w(1:, 1:, 2, :); ww1 => w(1:, 1:, 1, :)
+                dd2Wall2 => d2Wall(:, :, 2); rrlv2 => rlv(1:, 1:, 2)
+                ib => iblank(1:, 1:, 2)
+
+            case (kMax)
+                fact = one
+                ss => sk(:, :, kl, :); rres => dw(1:, 1:, kl, :)
+                ww2 => w(1:, 1:, kl, :); ww1 => w(1:, 1:, ke, :)
+                dd2Wall2 => d2Wall(:, :, kl); rrlv2 => rlv(1:, 1:, kl)
+                ib => iblank(1:, 1:, kl)
+
+            end select
+
+            norm => BCData(nn)%norm
+
+            do j = (BCData(nn)%jnBeg + 1), BCData(nn)%jnEnd
+                do i = (BCData(nn)%inBeg + 1), BCData(nn)%inEnd
+
+                    tauxx = viscSubface(nn)%tau(i, j, 1)
+                    tauyy = viscSubface(nn)%tau(i, j, 2)
+                    tauzz = viscSubface(nn)%tau(i, j, 3)
+                    tauxy = viscSubface(nn)%tau(i, j, 4)
+                    tauxz = viscSubface(nn)%tau(i, j, 5)
+                    tauyz = viscSubface(nn)%tau(i, j, 6)
+
+                    rbar = half * (ww2(i, j, irho) + ww1(i, j, irho))
+                    ubar = half * (ww2(i, j, ivx) + ww1(i, j, ivx))
+                    vbar = half * (ww2(i, j, ivy) + ww1(i, j, ivy))
+                    wbar = half * (ww2(i, j, ivz) + ww1(i, j, ivz))
+
+                    vvx = ww2(i, j, ivx) - ubar
+                    vvy = ww2(i, j, ivy) - vbar
+                    vvz = ww2(i, j, ivz) - wbar
+
+                    veln = vvx * norm(i, j, 1) + vvy * norm(i, j, 2) + vvz * norm(i, j, 3)
+                    velnx = veln * norm(i, j, 1)
+                    velny = veln * norm(i, j, 2)
+                    velnz = veln * norm(i, j, 3)
+
+                    veltx = vvx - velnx
+                    velty = vvy - velny
+                    veltz = vvz - velnz
+
+                    veltmag = max(eps, sqrt(veltx**2 + velty**2 + veltz**2))
+
+                    tx = veltx / veltmag
+                    ty = velty / veltmag
+                    tz = veltz / veltmag
+
+                    txnx = -tx * norm(i, j, 1)
+                    txny = -tx * norm(i, j, 2)
+                    txnz = -tx * norm(i, j, 3)
+
+                    tynx = -ty * norm(i, j, 1)
+                    tyny = -ty * norm(i, j, 2)
+                    tynz = -ty * norm(i, j, 3)
+
+                    tznx = -tz * norm(i, j, 1)
+                    tzny = -tz * norm(i, j, 2)
+                    tznz = -tz * norm(i, j, 3)
+
+                    tautn = tauxx * txnx + tauyy * tyny + tauzz * tznz &
+                            + tauxy * (txny + tynx) &
+                            + tauxz * (txnz + tznx) &
+                            + tauyz * (tynz + tzny)
+
+                    re = ww2(i, j, irho) * veltmag * dd2Wall2(i - 1, j - 1) / rrlv2(i, j)
+
+                    utau = veltmag / max(curveUpRe(re), eps)
+                    tauWall = rbar * utau * utau
+
+                    tautn = rFilv * tauWall - tautn
+
+                    tauxx = two * tautn * txnx
+                    tauyy = two * tautn * tyny
+                    tauzz = two * tautn * tznz
+
+                    tauxy = tautn * (txny + tynx)
+                    tauxz = tautn * (txnz + tznx)
+                    tauyz = tautn * (tynz + tzny)
+
+                    fmx = tauxx * ss(i, j, 1) + tauxy * ss(i, j, 2) &
+                          + tauxz * ss(i, j, 3)
+                    fmy = tauxy * ss(i, j, 1) + tauyy * ss(i, j, 2) &
+                          + tauyz * ss(i, j, 3)
+                    fmz = tauxz * ss(i, j, 1) + tauyz * ss(i, j, 2) &
+                          + tauzz * ss(i, j, 3)
+                    frhoE = (ubar * tauxx + vbar * tauxy + wbar * tauxz) * ss(i, j, 1) &
+                            + (ubar * tauxy + vbar * tauyy + wbar * tauyz) * ss(i, j, 2) &
+                            + (ubar * tauxz + vbar * tauyz + wbar * tauzz) * ss(i, j, 3)
+
+                    rblank = max(real(ib(i, j), realType), zero)
+
+                    rres(i, j, imx) = rres(i, j, imx) - fact * fmx * rblank
+                    rres(i, j, imy) = rres(i, j, imy) - fact * fmy * rblank
+                    rres(i, j, imz) = rres(i, j, imz) - fact * fmz * rblank
+                    rres(i, j, irhoE) = rres(i, j, irhoE) - fact * frhoE * rblank
+
+                    viscSubface(nn)%utau(i, j) = utau
+
+                    viscSubface(nn)%tau(i, j, 1) = &
+                        viscSubface(nn)%tau(i, j, 1) + tauxx
+                    viscSubface(nn)%tau(i, j, 2) = &
+                        viscSubface(nn)%tau(i, j, 2) + tauyy
+                    viscSubface(nn)%tau(i, j, 3) = &
+                        viscSubface(nn)%tau(i, j, 3) + tauzz
+                    viscSubface(nn)%tau(i, j, 4) = &
+                        viscSubface(nn)%tau(i, j, 4) + tauxy
+                    viscSubface(nn)%tau(i, j, 5) = &
+                        viscSubface(nn)%tau(i, j, 5) + tauxz
+                    viscSubface(nn)%tau(i, j, 6) = &
+                        viscSubface(nn)%tau(i, j, 6) + tauyz
+                end do
+            end do
+
+        end do viscSubfaces
+
+    end subroutine utauWF_dw
+
+    subroutine zeroTurbWallFuncRes_block
+        !
+        !       Zero turbulence residuals in the 1st internal cell adjacent to
+        !       viscous walls when wall functions prescribe the turbulence
+        !       variable directly via the curve-fit table (matching saSolve).
+        !
+        use constants
+        use blockPointers, only: dw, BCData, il, jl, kl, nViscBocos, BCFaceID
+        use flowVarRefState, only: nt1, nt2
+        use inputPhysics, only: wallFunctions
+        implicit none
+
+        integer(kind=intType) :: i, j, nn
+        real(kind=realType), dimension(:, :, :), pointer :: ddw
+
+        if (.not. wallFunctions) return
+
+        do nn = 1, nViscBocos
+            select case (BCFaceID(nn))
+            case (iMin)
+                ddw => dw(2, 1:, 1:, :)
+            case (iMax)
+                ddw => dw(il, 1:, 1:, :)
+            case (jMin)
+                ddw => dw(1:, 2, 1:, :)
+            case (jMax)
+                ddw => dw(1:, jl, 1:, :)
+            case (kMin)
+                ddw => dw(1:, 1:, 2, :)
+            case (kMax)
+                ddw => dw(1:, 1:, kl, :)
+            end select
+
+            do j = (BCData(nn)%jnBeg + 1), BCData(nn)%jnEnd
+                do i = (BCData(nn)%inBeg + 1), BCData(nn)%inEnd
+                    ddw(i, j, nt1:nt2) = zero
+                end do
+            end do
+        end do
+
+    end subroutine zeroTurbWallFuncRes_block
+#endif
+
+#ifndef USE_TAPENADE
     subroutine slipVelocitiesCoarseLevels(sps)
         !
         !       slipVelocitiesCoarseLevels determines the slip velocities

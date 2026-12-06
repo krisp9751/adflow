@@ -1,4 +1,6 @@
 module preprocessingAPI
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 
 contains
 
@@ -31,6 +33,7 @@ contains
         use coarseUtils, only: createCoarseBlocks
         use pointMatchedCommPattern, only: determineCommPattern
         use oversetAPI, only: oversetComm, determineClusters, determineViscousDirs
+        use ggiInterface, only: buildGGIComm
         implicit none
         !
         !      Local variables.
@@ -233,6 +236,7 @@ contains
         do level = 1, nLevels
             call computeWallDistance(level, .True.)
         end do
+        call buildGGIComm()
         call preprocessingADjoint
 
     end subroutine preprocessing
@@ -1424,6 +1428,16 @@ contains
         do nn = 1, nDom
             call setPointers(nn, 1_intType, 1_intType)
             do mm = 1, nBocos
+
+                if (BCType(mm) == B2BMismatch) then
+                    do sps = 1, nTimeIntervalsSpectral
+                        do level = 1, nlevels
+                            flowDoms(nn, level, sps)%bcData(mm)%famID = 0
+                            flowDoms(nn, level, sps)%bcData(mm)%family = "b2bmismatch"
+                        end do
+                    end do
+                    cycle
+                end if
 
                 cgb = flowDoms(nn, 1, 1)%cgnsBlockID
                 family = cgnsDoms(cgb)%bocoInfo(cgnsSubface(mm))%wallBCName

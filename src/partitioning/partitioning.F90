@@ -1,5 +1,9 @@
 module partitioning
 
+    use constants, only: intType
+    implicit none
+    integer(kind=intType), allocatable, save :: cgnsBlockSectionID(:)
+
 contains
 
     subroutine partitionAndReadGrid(partitionOnly)
@@ -51,6 +55,9 @@ contains
         ! can be split for load balancing reasons.
 
         call loadBalanceGrid
+
+        ! Propagate per-CGNS-block section IDs onto the newly allocated flowDoms.
+        call assignBlockSections()
 
         ! Initialize the iblank array for the fine grid domains
 
@@ -2013,7 +2020,17 @@ contains
 
                 end do
 
-                ! No general connectivities yet.
+                ! Non-matching abutting (GGI) connectivities keep e.g. tip-gap plug
+                ! blocks in the same section as their passage blocks.
+                do mm = 1, cgnsDoms(nn)%nNonMatchAbutting
+                    do jj = 1, cgnsDoms(nn)%connNonMatchAbutting(mm)%nDonorBlocks
+                        ii = cgnsDoms(nn)%connNonMatchAbutting(mm)%donorBlocks(jj)
+                        if (sectionID(ii) > sectionID(nn)) then
+                            sectionID(nn) = sectionID(ii)
+                            situationChanged = .true.
+                        end if
+                    end do
+                end do
 
             end do
 
@@ -2042,32 +2059,27 @@ contains
             end if
         end do
 
-        ! Determine the sections to which the owned blocks belong.
+        ! Store the mapped section ID (1..nSections) per CGNS block so loadBalanceGrid
+        ! can assign flowDoms(:)%sectionID after flowDoms is allocated.
+        if (allocated(cgnsBlockSectionID)) deallocate (cgnsBlockSectionID)
+        allocate (cgnsBlockSectionID(cgnsNDom))
+        do nn = 1, cgnsNDom
+            cgnsBlockSectionID(nn) = bsearchIntegers(sectionID(nn), sorted(1:nSections))
+        end do
 
-        nLevel = ubound(flowDoms, 2)
-        do nn = 1, nDom
+        ! Determine the sections to which the owned blocks belong (if already allocated).
 
-            ! Determine the corresponding cgns block id and search its
-            ! section id in sorted.
-
-            mm = flowDoms(nn, 1, 1)%cgnsBlockID
-            mm = bsearchIntegers(sectionID(mm), sorted)
-
-            if (debug) then
-                if (mm == 0) call terminate("determineSections", &
-                                            "Entry not found in sorted.")
-            end if
-
-            ! Set the section id for all grid levels for all spectral
-            ! time intervals.
-
-            do jj = 1, nTimeIntervalsSpectral
-                do ii = 1, nLevel
-                    flowDoms(nn, ii, jj)%sectionID = mm
+        if (allocated(flowDoms)) then
+            nLevel = ubound(flowDoms, 2)
+            do nn = 1, nDom
+                mm = cgnsBlockSectionID(flowDoms(nn, 1, 1)%cgnsBlockID)
+                do jj = 1, nTimeIntervalsSpectral
+                    do ii = 1, nLevel
+                        flowDoms(nn, ii, jj)%sectionID = mm
+                    end do
                 end do
             end do
-
-        end do
+        end if
 
         ! Allocate the memory for sections.
 
@@ -2109,41 +2121,39 @@ contains
             if (sections(ii)%periodic) cycle
 
             ! Loop over the 1 to 1 subfaces of the cgns block and try to
-            ! find a periodic one.
+            ! find a periodic one; if none, also check non-matching abutting (GGI) subfaces.
 
             do mm = 1, cgnsDoms(nn)%n1to1
                 if (cgnsDoms(nn)%conn1to1(mm)%periodic) exit
             end do
 
-            ! Continue with the next block if this block does not have
-            ! periodic subfaces.
-
-            if (mm > cgnsDoms(nn)%n1to1) cycle
-
-            ! Subface mm is a periodic one. Set periodic to .true.
-
-            sections(ii)%periodic = .true.
-
-            ! Set the rotation axis of the section to the rotation
-            ! angles of the periodic transformation. This may be
-            ! overwritten later on using the rotation rate, but for
-            ! some cases this is the only rotation information present.
-
-            sections(ii)%rotAxis = cgnsDoms(nn)%conn1to1(mm)%rotationAngles
-
-            ! Construct the rotation matrix, where it is assumed that the
-            ! sequence of rotation is first rotation around the x-axis,
-            ! followed by rotation around the y-axis and finally rotation
-            ! around the z-axis.
-
-            cosTheta = cos(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(1))
-            sinTheta = sin(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(1))
-
-            cosPhi = cos(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(2))
-            sinPhi = sin(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(2))
-
-            cosPsi = cos(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(3))
-            sinPsi = sin(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(3))
+            if (mm <= cgnsDoms(nn)%n1to1) then
+                sections(ii)%periodic = .true.
+                sections(ii)%rotAxis = cgnsDoms(nn)%conn1to1(mm)%rotationAngles
+                sections(ii)%rotCenter = cgnsDoms(nn)%conn1to1(mm)%rotationCenter
+                sections(ii)%translation = cgnsDoms(nn)%conn1to1(mm)%translation
+                cosTheta = cos(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(1))
+                sinTheta = sin(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(1))
+                cosPhi = cos(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(2))
+                sinPhi = sin(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(2))
+                cosPsi = cos(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(3))
+                sinPsi = sin(cgnsDoms(nn)%conn1to1(mm)%rotationAngles(3))
+            else
+                do mm = 1, cgnsDoms(nn)%nNonMatchAbutting
+                    if (cgnsDoms(nn)%connNonMatchAbutting(mm)%periodic) exit
+                end do
+                if (mm > cgnsDoms(nn)%nNonMatchAbutting) cycle
+                sections(ii)%periodic = .true.
+                sections(ii)%rotAxis = cgnsDoms(nn)%connNonMatchAbutting(mm)%rotationAngles
+                sections(ii)%rotCenter = cgnsDoms(nn)%connNonMatchAbutting(mm)%rotationCenter
+                sections(ii)%translation = cgnsDoms(nn)%connNonMatchAbutting(mm)%translation
+                cosTheta = cos(cgnsDoms(nn)%connNonMatchAbutting(mm)%rotationAngles(1))
+                sinTheta = sin(cgnsDoms(nn)%connNonMatchAbutting(mm)%rotationAngles(1))
+                cosPhi = cos(cgnsDoms(nn)%connNonMatchAbutting(mm)%rotationAngles(2))
+                sinPhi = sin(cgnsDoms(nn)%connNonMatchAbutting(mm)%rotationAngles(2))
+                cosPsi = cos(cgnsDoms(nn)%connNonMatchAbutting(mm)%rotationAngles(3))
+                sinPsi = sin(cgnsDoms(nn)%connNonMatchAbutting(mm)%rotationAngles(3))
+            end if
 
             r11 = cosPhi * cosPsi
             r21 = cosPhi * sinPsi
@@ -2157,13 +2167,7 @@ contains
             r23 = cosTheta * sinPhi * sinPsi - sinTheta * cosPsi
             r33 = cosTheta * cosPhi
 
-            ! Store the rotation matrix, rotation center and translation
-            ! vector for this section.
-
-            sections(ii)%rotCenter = &
-                cgnsDoms(nn)%conn1to1(mm)%rotationCenter
-            sections(ii)%translation = &
-                cgnsDoms(nn)%conn1to1(mm)%translation
+            ! Store the rotation matrix for this section.
 
             sections(ii)%rotMatrix(1, 1) = r11
             sections(ii)%rotMatrix(2, 1) = r21
@@ -2331,5 +2335,24 @@ contains
         end do
 
     end subroutine determineSections
+
+    subroutine assignBlockSections()
+        use constants
+        use block, only: flowDoms, nDom
+        use inputTimeSpectral, only: nTimeIntervalsSpectral
+        implicit none
+        integer(kind=intType) :: nn, ii, jj, nLevel, mm
+
+        if (.not. allocated(flowDoms) .or. .not. allocated(cgnsBlockSectionID)) return
+        nLevel = ubound(flowDoms, 2)
+        do nn = 1, nDom
+            mm = cgnsBlockSectionID(flowDoms(nn, 1, 1)%cgnsBlockID)
+            do jj = 1, nTimeIntervalsSpectral
+                do ii = 1, nLevel
+                    flowDoms(nn, ii, jj)%sectionID = mm
+                end do
+            end do
+        end do
+    end subroutine assignBlockSections
 
 end module partitioning

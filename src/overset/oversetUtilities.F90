@@ -1,4 +1,8 @@
 module oversetUtilities
+#ifndef USE_TAPENADE
+#include <petsc/finclude/petscksp.h>
+    use petscksp
+#endif
 contains
 #ifndef USE_TAPENADE
 

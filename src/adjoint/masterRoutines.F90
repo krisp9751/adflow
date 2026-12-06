@@ -1,4 +1,6 @@
 module masterRoutines
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 contains
     subroutine master(useSpatial, famLists, funcValues, forces, &
                       bcDataNames, bcDataValues, bcDataFamLists)

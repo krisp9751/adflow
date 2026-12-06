@@ -1,4 +1,6 @@
 module haloExchange
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 
 contains
 
@@ -17,6 +19,7 @@ contains
         use iteration
         use utils, only: setPointers, getCorrectForK
         use flowUtils, only: computeEtotBlock
+        use ggiInterface, only: exchangeGGIHalos
         implicit none
         !
         !      Subroutine arguments.
@@ -53,6 +56,10 @@ contains
         ! Exchange the overset cells
         call wOverset(level, start, end, commPressure, commVarGamma, &
                       commLamVis, commEddyVis, commPatternOverset, internalOverset)
+
+        ! Exchange non-matching abutting (GGI) 1st halo layer
+        call exchangeGGIHalos(level, start, end, commPressure, commVarGamma, &
+                              commLamVis, commEddyVis, 1_intType)
 
         ! Average any overset orphans.
 
@@ -121,6 +128,7 @@ contains
         use iteration
         use utils, only: setPointers, getCorrectForK
         use flowUtils, only: computeEtotBlock
+        use ggiInterface, only: exchangeGGIHalos
         implicit none
         !
         !      Subroutine arguments.
@@ -158,6 +166,10 @@ contains
         ! Exchange the overset cells
         call wOverset(level, start, end, commPressure, commVarGamma, &
                       commLamVis, commEddyVis, commPatternOverset, internalOverset)
+
+        ! Exchange non-matching abutting (GGI) 1st and 2nd halo layers
+        call exchangeGGIHalos(level, start, end, commPressure, commVarGamma, &
+                              commLamVis, commEddyVis, 2_intType)
 
         ! Average any overset orphans.
 

@@ -832,25 +832,8 @@ contains
                      "Something wrong when calling &
                      &cg_boco_write_f")
 
-                ! Write the family name for the surface for all boundary
-                ! conditions.
-                call cg_goto_f(cgnsInd, cgnsBase, ierr, &
-                               "Zone_t", cgnsZone(nn), &
-                               "ZoneBC_t", 1, "BC_t", ii, "end")
-                if (ierr /= CG_OK) &
-                    call terminate("writeCGNSGridFrame", &
-                                   "Something wrong when calling cg_goto_f")
-
-                call cg_famname_write_f(cgnsDoms(nn)%bocoINFO(mm)%wallBCName, ierr)
-
-                ! Write the family name if the boundary condition is
-                ! specified per family.
-
+                ! Write the family name (either from cgnsFamilies(ll) or wallBCName, never duplicate).
                 if (ll > 0) then
-
-                    ! Go to the current boundary condition and write
-                    ! the appropriate family name.
-
                     call cg_goto_f(cgnsInd, cgnsBase, ierr, &
                                    "Zone_t", cgnsZone(nn), &
                                    "ZoneBC_t", 1, "BC_t", ii, "end")
@@ -863,6 +846,15 @@ contains
                          call terminate("writeCGNSGridFrame", &
                          "Something wrong when calling &
                          &cg_famname_write_f")
+                else if (len_trim(cgnsDoms(nn)%bocoINFO(mm)%wallBCName) > 0) then
+                    call cg_goto_f(cgnsInd, cgnsBase, ierr, &
+                                   "Zone_t", cgnsZone(nn), &
+                                   "ZoneBC_t", 1, "BC_t", ii, "end")
+                    if (ierr /= CG_OK) &
+                        call terminate("writeCGNSGridFrame", &
+                                       "Something wrong when calling cg_goto_f")
+
+                    call cg_famname_write_f(cgnsDoms(nn)%bocoINFO(mm)%wallBCName, ierr)
                 end if
 
                 ! If the boundary condition is CG_UserDefined, write the

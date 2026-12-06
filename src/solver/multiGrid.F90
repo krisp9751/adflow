@@ -1441,7 +1441,7 @@ contains
 
             select case (flowDoms(nn, coarseLevel, 1)%BCType(mm))
 
-            case (SlidingInterface, OversetOuterBound, &
+            case (B2BMismatch, SlidingInterface, OversetOuterBound, &
                   DomainInterfaceAll, DomainInterfaceRhoUVW, &
                   DomainInterfaceP, DomainInterfaceRho, &
                   DomainInterfaceTotal)

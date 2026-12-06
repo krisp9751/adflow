@@ -279,6 +279,7 @@ contains
         !      Local variables.
         !
         integer :: nn, bc, nFamBC, nGeo, nUserData, ierr
+        real(kind=cgnsPerType), dimension(3) :: rotRateCGNS, rotCenterCGNS
 
         character(len=maxStringLen) :: errorMessage
 
@@ -307,6 +308,9 @@ contains
 
             cgnsFamilies(nn)%slidingID = 0
             cgnsFamilies(nn)%bleedRegionID = 0
+            cgnsFamilies(nn)%rotatingFrameSpecified = .false.
+            cgnsFamilies(nn)%rotRate = zero
+            cgnsFamilies(nn)%rotCenter = zero
 
             ! Initialize the logical to monitor the mass flow to .false.
 
@@ -410,6 +414,20 @@ contains
 
             end select
 
+            ! Read optional RotatingCoordinates_t attached to this Family_t
+            ! (used for rotating blade-row zone families and stationary casing shrouds).
+            call cg_goto_f(cgnsInd, cgnsBase, ierr, "Family_t", nn, "end")
+            if (ierr == CG_OK) then
+                rotRateCGNS = 0.0_cgnsPerType
+                rotCenterCGNS = 0.0_cgnsPerType
+                call cg_rotating_read_f(rotRateCGNS, rotCenterCGNS, ierr)
+                if (ierr == CG_OK) then
+                    cgnsFamilies(nn)%rotatingFrameSpecified = .true.
+                    cgnsFamilies(nn)%rotRate = real(rotRateCGNS, realType)
+                    cgnsFamilies(nn)%rotCenter = real(rotCenterCGNS, realType)
+                end if
+            end if
+
         end do nFam
 
     end subroutine readFamilyInfo
@@ -452,6 +470,7 @@ contains
         integer(kind=intType) :: ii, nn
 
         real(kind=realType), dimension(3) :: rotCenter, rotRate
+        real(kind=cgnsPerType), dimension(3) :: rotCenterCGNS, rotRateCGNS
 
         real(kind=realType) :: mult, trans
 
@@ -695,6 +714,11 @@ contains
             cgnsDoms(nZone)%rotatingFrameSpecified = .true.
             cgnsDoms(nZone)%rotRate = cgnsFamilies(nn)%rotRate
             cgnsDoms(nZone)%rotCenter = cgnsFamilies(nn)%rotCenter
+            if (abs(cgnsDoms(nZone)%rotRate(1)) > eps .or. &
+                abs(cgnsDoms(nZone)%rotRate(2)) > eps .or. &
+                abs(cgnsDoms(nZone)%rotRate(3)) > eps) then
+                changing_grid = .true.
+            end if
 
             else testOverwrite
 
@@ -709,7 +733,11 @@ contains
 
             ! No family information specified.
             ! Try to read the rotation rate and center.
-            call cg_rotating_read_f(real(rotRate, cgnsPerType), real(rotCenter, cgnsPerType), ierr)
+            rotRateCGNS = 0.0_cgnsPerType
+            rotCenterCGNS = 0.0_cgnsPerType
+            call cg_rotating_read_f(rotRateCGNS, rotCenterCGNS, ierr)
+            rotRate = real(rotRateCGNS, realType)
+            rotCenter = real(rotCenterCGNS, realType)
 
             if (ierr == error) &
                  call terminate("readZoneInfo", &
@@ -1070,7 +1098,8 @@ contains
             allocate (connNonMatch(i)%connectNames(mm), &
                       connNonMatch(i)%donorNames(mm), &
                       connNonMatch(i)%donorBlocks(mm), &
-                      connNonMatch(i)%donorFaceIDs(mm), stat=ierr)
+                      connNonMatch(i)%donorFaceIDs(mm), &
+                      connNonMatch(i)%donorRanges(3, 2, mm), stat=ierr)
             if (ierr /= 0) &
                  call terminate("countConnectivities", &
                  "Memory allocation failure for connectNames, &
@@ -1735,6 +1764,14 @@ contains
 
             end if
 
+            ! Store min/max donor index range for GGI supermesh matching
+            connNonMatch(i)%donorRanges(1, 1, j) = minval(donorData(1, 1:ndataDonor))
+            connNonMatch(i)%donorRanges(2, 1, j) = minval(donorData(2, 1:ndataDonor))
+            connNonMatch(i)%donorRanges(3, 1, j) = minval(donorData(3, 1:ndataDonor))
+            connNonMatch(i)%donorRanges(1, 2, j) = maxval(donorData(1, 1:ndataDonor))
+            connNonMatch(i)%donorRanges(2, 2, j) = maxval(donorData(2, 1:ndataDonor))
+            connNonMatch(i)%donorRanges(3, 2, j) = maxval(donorData(3, 1:ndataDonor))
+
             ! Release the memory of donorData.
 
             deallocate (donorData, stat=ierr)
@@ -1776,43 +1813,45 @@ contains
                 ! Compare the rotation center.
 
                 if (abs(connNonMatch(i)%rotationCenter(1) &
-                        - rotationCenter(1)) > eps .and. &
+                        - rotationCenter(1)) > 1.0e-5_realType .or. &
                     abs(connNonMatch(i)%rotationCenter(2) &
-                        - rotationCenter(2)) > eps .and. &
+                        - rotationCenter(2)) > 1.0e-5_realType .or. &
                     abs(connNonMatch(i)%rotationCenter(3) &
-                        - rotationCenter(3)) > eps) &
+                        - rotationCenter(3)) > 1.0e-5_realType) &
                     wrongData = .true.
 
                 ! Check the rotation angles.
 
                 if (abs(connNonMatch(i)%rotationAngles(1) &
-                        - rotationAngles(1)) > eps .and. &
+                        - rotationAngles(1)) > 1.0e-5_realType .or. &
                     abs(connNonMatch(i)%rotationAngles(2) &
-                        - rotationAngles(2)) > eps .and. &
+                        - rotationAngles(2)) > 1.0e-5_realType .or. &
                     abs(connNonMatch(i)%rotationAngles(3) &
-                        - rotationAngles(3)) > eps) &
+                        - rotationAngles(3)) > 1.0e-5_realType) &
                     wrongData = .true.
 
                 ! Check the translation vector.
 
                 if (abs(connNonMatch(i)%translation(1) &
-                        - translation(1)) > eps .and. &
+                        - translation(1)) > 1.0e-5_realType .or. &
                     abs(connNonMatch(i)%translation(2) &
-                        - translation(2)) > eps .and. &
+                        - translation(2)) > 1.0e-5_realType .or. &
                     abs(connNonMatch(i)%translation(3) &
-                        - translation(3)) > eps) &
+                        - translation(3)) > 1.0e-5_realType) &
                     wrongData = .true.
 
                 ! Print an error message and exit if inconsistent
                 ! data was found.
 
-                write (errorMessage, strings) "Zone ", trim(cgnsDoms(nZone)%zoneName), ", connectivity ", &
-                    trim(connectName), ": Inconsistent periodic info compared to connectivity ", &
-                    trim(connNonMatch(i)%connectNames(1)), "."
+                if (wrongData) then
+                    write (errorMessage, strings) "Zone ", trim(cgnsDoms(nZone)%zoneName), ", connectivity ", &
+                        trim(connectName), ": Inconsistent periodic info compared to connectivity ", &
+                        trim(connNonMatch(i)%connectNames(1)), "."
 
-                if (myID == 0) &
-                    call terminate("readGeneralConn", errorMessage)
-                call mpi_barrier(ADflow_comm_world, ierr)
+                    if (myID == 0) &
+                        call terminate("readGeneralConn", errorMessage)
+                    call mpi_barrier(ADflow_comm_world, ierr)
+                end if
 
             end if checkConsistency
 
@@ -2164,6 +2203,10 @@ contains
                         call cg_famname_read_f(familyName, ierr)
                         if (ierr == 0) then
                             cgnsDoms(nZone)%bocoInfo(i)%wallBCName = familyName
+                            if (cgnsNFamilies > 0) then
+                                ii = bsearchStrings(familyName, sortedFamName)
+                                if (ii > 0) cgnsDoms(nZone)%bocoInfo(i)%familyID = famID(ii)
+                            end if
                         end if
                     end if
                     !===========================================================
@@ -2203,6 +2246,10 @@ contains
                         call cg_famname_read_f(familyName, ierr)
                         if (ierr == 0) then
                             cgnsDoms(nZone)%bocoInfo(i)%wallBCName = familyName
+                            if (cgnsNFamilies > 0) then
+                                ii = bsearchStrings(familyName, sortedFamName)
+                                if (ii > 0) cgnsDoms(nZone)%bocoInfo(i)%familyID = famID(ii)
+                            end if
                         end if
                     end if
 
@@ -2782,33 +2829,46 @@ contains
 
         real(kind=realType), dimension(3) :: rotCenter, rotAngles
         real(kind=realType), dimension(3) :: tlation
+        real(kind=cgnsPerType), dimension(3) :: rotCenterCGNS, rotAnglesCGNS, tlationCGNS
 
         real(kind=realType) :: mult, trans
 
         ! Check if this is a periodic boundary.
 
+        rotCenterCGNS = 0.0_cgnsPerType
+        rotAnglesCGNS = 0.0_cgnsPerType
+        tlationCGNS = 0.0_cgnsPerType
         call cg_conn_periodic_read_f(cgnsInd, cgnsBase, zone, conn, &
-                                     real(rotCenter, cgnsPerType), real(rotAngles, cgnsPerType), &
-                                     real(tlation, cgnsPerType), ierr)
+                                     rotCenterCGNS, rotAnglesCGNS, &
+                                     tlationCGNS, ierr)
+        rotCenter = real(rotCenterCGNS, realType)
+        rotAngles = real(rotAnglesCGNS, realType)
+        tlation = real(tlationCGNS, realType)
 
         testPeriodic: if (ierr == CG_OK) then
 
             ! Subface is a periodic boundary. Check if the unit for
-            ! the rotation angles is specified.
+            ! the rotation angles is specified (on Periodic_t or DataArray_t 2).
 
+            angle = CG_Null
             call cg_goto_f(cgnsInd, cgnsBase, ierr, "Zone_t", zone, &
                            "ZoneGridConnectivity_t", 1, &
                            "GridConnectivity_t", conn, &
                            "GridConnectivityProperty_t", 1, &
-                           "Periodic_t", 1, "DataArray_t", 2, "end")
-            if (ierr /= CG_OK) &
-                call terminate("readPeriodicSubface", &
-                               "Something wrong when calling cg_goto_f")
-
-            call cg_units_read_f(mass, len, time, temp, angle, ierr)
-            if (ierr == error) &
-                call terminate("readPeriodicSubface", &
-                               "Something wrong when calling cg_units_read_f")
+                           "Periodic_t", 1, "end")
+            if (ierr == CG_OK) then
+                call cg_units_read_f(mass, len, time, temp, angle, ierr)
+            end if
+            if (ierr /= CG_OK .or. angle == CG_Null) then
+                call cg_goto_f(cgnsInd, cgnsBase, ierr, "Zone_t", zone, &
+                               "ZoneGridConnectivity_t", 1, &
+                               "GridConnectivity_t", conn, &
+                               "GridConnectivityProperty_t", 1, &
+                               "Periodic_t", 1, "DataArray_t", 2, "end")
+                if (ierr == CG_OK) then
+                    call cg_units_read_f(mass, len, time, temp, angle, ierr)
+                end if
+            end if
 
             ! Check if the angle dimensions were specified.
 
@@ -2925,32 +2985,45 @@ contains
 
         real(kind=realType), dimension(3) :: rotCenter, rotAngles
         real(kind=realType), dimension(3) :: tlation
+        real(kind=cgnsPerType), dimension(3) :: rotCenterCGNS, rotAnglesCGNS, tlationCGNS
 
         real(kind=realType) :: mult, trans
 
         ! Check if this is a periodic boundary.
+        rotCenterCGNS = 0.0_cgnsPerType
+        rotAnglesCGNS = 0.0_cgnsPerType
+        tlationCGNS = 0.0_cgnsPerType
         call cg_1to1_periodic_read_f(cgnsInd, cgnsBase, zone, conn, &
-                                     real(rotCenter, cgnsPerType), real(rotAngles, cgnsPerType), &
-                                     real(tlation, cgnsPerType), ierr)
+                                     rotCenterCGNS, rotAnglesCGNS, &
+                                     tlationCGNS, ierr)
+        rotCenter = real(rotCenterCGNS, realType)
+        rotAngles = real(rotAnglesCGNS, realType)
+        tlation = real(tlationCGNS, realType)
 
         testPeriodic: if (ierr == CG_OK) then
 
             ! Subface is a periodic boundary. Check if the unit for
-            ! the rotation angles is specified.
+            ! the rotation angles is specified (on Periodic_t or DataArray_t 2).
 
+            angle = CG_Null
             call cg_goto_f(cgnsInd, cgnsBase, ierr, "Zone_t", zone, &
                            "ZoneGridConnectivity_t", 1, &
                            "GridConnectivity1to1_t", conn, &
                            "GridConnectivityProperty_t", 1, &
-                           "Periodic_t", 3, "DataArray_t", 3, "end")
-            if (ierr /= CG_OK) &
-                call terminate("readPeriodicSubface1to1", &
-                               "Something wrong when calling cg_goto_f")
-
-            call cg_units_read_f(mass, len, time, temp, angle, ierr)
-            if (ierr == error) &
-                call terminate("readPeriodicSubface1to1", &
-                               "Something wrong when calling cg_units_read_f")
+                           "Periodic_t", 1, "end")
+            if (ierr == CG_OK) then
+                call cg_units_read_f(mass, len, time, temp, angle, ierr)
+            end if
+            if (ierr /= CG_OK .or. angle == CG_Null) then
+                call cg_goto_f(cgnsInd, cgnsBase, ierr, "Zone_t", zone, &
+                               "ZoneGridConnectivity_t", 1, &
+                               "GridConnectivity1to1_t", conn, &
+                               "GridConnectivityProperty_t", 1, &
+                               "Periodic_t", 1, "DataArray_t", 2, "end")
+                if (ierr == CG_OK) then
+                    call cg_units_read_f(mass, len, time, temp, angle, ierr)
+                end if
+            end if
 
             ! Check if the angle dimensions were specified.
 

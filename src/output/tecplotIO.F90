@@ -1,4 +1,6 @@
 module tecplotIO
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 
     use constants, only: realType, intType, maxStringLen, maxCGNSNameLen
     implicit none

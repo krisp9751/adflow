@@ -1032,13 +1032,27 @@ contains
         use blockPointers
         use constants
         use inputTimeSpectral
+        use inputIteration, only: smoother, cdisRK
+        use inputDiscretization, only: lumpedDiss
+        use inputAdjoint, only: viscPC
         use Iteration
         use utils, only: setPointers
+        use ggiInterface, only: setGGIPorosity, addConservativeGGIFluxes
         implicit none
         !
         !      Local variables.
         !
         integer(kind=intType) :: sps, nn
+        real(kind=realType) :: rFilLoc
+
+        if (smoother == RungeKutta) then
+            rFilLoc = cdisRK(rkStage + 1)
+        else
+            rFilLoc = one
+        end if
+
+        ! Zero standard fluxes on B2BMismatch faces so reciprocal supermesh fluxes replace them
+        call setGGIPorosity(currentLevel, noFlux)
 
         ! Loop over the number of spectral solutions.
 
@@ -1057,6 +1071,10 @@ contains
             end do domains
 
         end do spectralLoop
+
+        call setGGIPorosity(currentLevel, normalFlux)
+        call addConservativeGGIFluxes(currentLevel, lumpedDiss, &
+                                      lumpedDiss .and. (.not. viscPC), rFilLoc)
     end subroutine residual
 
     subroutine computedwDADI

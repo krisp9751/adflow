@@ -7,8 +7,8 @@ module amg
 
     use constants
     use utils, only: EChk
-#include <petsc/finclude/petsc.h>
-    use petsc
+#include <petsc/finclude/petscksp.h>
+    use petscksp
     implicit none
 
     ! Structure used for storing the interpolation indices

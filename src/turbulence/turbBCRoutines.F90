@@ -780,7 +780,7 @@ contains
 
             !=============================================================
 
-            case (SlidingInterface, OversetOuterBound, &
+            case (B2BMismatch, SlidingInterface, OversetOuterBound, &
                   DomainInterfaceAll, DomainInterfaceRhoUVW, &
                   DomainInterfaceP, DomainInterfaceRho, &
                   DomainInterfaceTotal)

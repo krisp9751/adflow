@@ -5679,6 +5679,7 @@ class ADFLOW(AeroSolver):
             "useRotationSA": [bool, False],
             "useft2SA": [bool, True],
             "eddyVisInfRatio": [float, 0.009],
+            "prandtlTurb": [float, 0.90],
             "useWallFunctions": [bool, False],
             "useApproxWallDistance": [bool, True],
             "updateWallAssociations": [bool, False],
@@ -6092,6 +6093,7 @@ class ADFLOW(AeroSolver):
             "userotationsa": ["physics", "userotationsa"],
             "useft2sa": ["physics", "useft2sa"],
             "eddyvisinfratio": ["physics", "eddyvisinfratio"],
+            "prandtlturb": ["physics", "prandtlturb"],
             "usewallfunctions": ["physics", "wallfunctions"],
             "walldistcutoff": ["physics", "walldistcutoff"],
             "useapproxwalldistance": ["discr", "useapproxwalldistance"],
@@ -6692,6 +6694,125 @@ class ADFLOW(AeroSolver):
             # We can also do the surface plane integrations here if necessary
             self.adflow.usersurfaceintegrations.interpolateintegrationsurfaces()
             self.userSurfaceIntegrationsFinalized = True
+
+    def clearTurboBCs(self):
+        """Clear all registered radial inlets, radial-equilibrium outflows, and mixing planes."""
+        self.adflow.turbobc.clearallturbobcs()
+
+    def setTurboBCUpdateParams(self, updateFreq=1, freezeUpdates=False):
+        """Control update frequency or freeze updates of mixing planes and radial equilibrium."""
+        self.adflow.turbobc.setturbobcupdateparams(int(updateFreq), bool(freezeUpdates))
+
+    def setRadialInletProfile(
+        self,
+        famName,
+        rTab,
+        ptTab,
+        ttTab,
+        alphaDegTab,
+        phiDegTab,
+        nuTildeTab,
+        axis=(1.0, 0.0, 0.0),
+        origin=(0.0, 0.0, 0.0),
+    ):
+        """Set a radial total-condition + angle + SA nuTilde inlet profile (SI units, angles in deg)."""
+        self.adflow.turbobc.setradialinletprofile(
+            famName,
+            numpy.asfortranarray(rTab, dtype=self.dtype),
+            numpy.asfortranarray(ptTab, dtype=self.dtype),
+            numpy.asfortranarray(ttTab, dtype=self.dtype),
+            numpy.asfortranarray(alphaDegTab, dtype=self.dtype),
+            numpy.asfortranarray(phiDegTab, dtype=self.dtype),
+            numpy.asfortranarray(nuTildeTab, dtype=self.dtype),
+            numpy.asfortranarray(axis, dtype=self.dtype),
+            numpy.asfortranarray(origin, dtype=self.dtype),
+        )
+
+    def setRadialEquilibriumOutflow(
+        self,
+        famName,
+        pMidSI,
+        relax=0.5,
+        nBands=40,
+        axis=(1.0, 0.0, 0.0),
+        origin=(0.0, 0.0, 0.0),
+    ):
+        """Set a radial-equilibrium subsonic outflow anchored at p(r_mid) = pMidSI [Pa]."""
+        self.adflow.turbobc.setradialequilibriumoutflow(
+            famName,
+            float(pMidSI),
+            float(relax),
+            int(nBands),
+            numpy.asfortranarray(axis, dtype=self.dtype),
+            numpy.asfortranarray(origin, dtype=self.dtype),
+        )
+
+    def addMixingPlane(
+        self,
+        upFam,
+        downFam,
+        nBands=40,
+        relax=0.3,
+        machLimit=0.03,
+        turbTransfer=True,
+        axis=(1.0, 0.0, 0.0),
+        origin=(0.0, 0.0, 0.0),
+    ):
+        """Register an inter-row constant-area mixed-out mixing plane (upFam <-> downFam)."""
+        self.adflow.turbobc.addmixingplane(
+            upFam,
+            downFam,
+            int(nBands),
+            float(relax),
+            float(machLimit),
+            bool(turbTransfer),
+            numpy.asfortranarray(axis, dtype=self.dtype),
+            numpy.asfortranarray(origin, dtype=self.dtype),
+        )
+
+    def updateTurboBCs(self, level=1, forceUpdate=True):
+        """Explicitly trigger an update of all turbomachinery BCs on grid level."""
+        self.adflow.turbobc.updateturbobcs(int(level), bool(forceUpdate))
+
+    def getMixingPlaneMassFlows(self, mpIndex):
+        """Return (mdotUp, mdotDown) in kg/s for 1-based mixing plane index mpIndex."""
+        return self.adflow.turbobc.getmixingplanemassflows(int(mpIndex))
+
+    def extractPlaneSpanwise(
+        self,
+        famName,
+        nBands=40,
+        axis=(1.0, 0.0, 0.0),
+        origin=(0.0, 0.0, 0.0),
+        machLimit=0.03,
+    ):
+        """Return dict of constant-area mixed-out spanwise bands and mass flows on famName."""
+        tbl, nValid, mdotPassage, mdotFull = self.adflow.turbobc.extractplanespanwise(
+            famName,
+            int(nBands),
+            numpy.asfortranarray(axis, dtype=self.dtype),
+            numpy.asfortranarray(origin, dtype=self.dtype),
+            float(machLimit),
+        )
+        nValid = int(nValid)
+        cols = [
+            "r", "rho", "P", "Pt", "Ts", "Tt",
+            "Va", "Vr", "Vt", "M", "alpha_deg", "beta_deg",
+            "nuTilde", "area_band", "mdot_band", "swirl_term",
+        ]
+        rows = []
+        for b in range(nValid):
+            row = {cols[k]: float(tbl[k, b]) for k in range(16)}
+            # Alias Vz = Va for direct compatibility with postprocess_turbo.py
+            row["Vz"] = row["Va"]
+            row["V"] = float(numpy.sqrt(row["Va"] ** 2 + row["Vr"] ** 2 + row["Vt"] ** 2))
+            rows.append(row)
+        return {
+            "bands": rows,
+            "nValid": nValid,
+            "mdot_passage": float(mdotPassage),
+            "mdot_full": float(mdotFull),
+        }
 
     def _expandString(self, s):
         """Expand a supplied string 's' to be of the constants.maxstring

@@ -1,4 +1,6 @@
 module adjointAPI
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 
     use constants, only: realType, intType, alwaysRealType, adflow_real, mpi_max, mpi_sum, mpi_double_precision, &
                          mpi_integer, mpi_double_complex, mpi_wtime, maxStringLen, one, zero, NSEquations, RANSEquations

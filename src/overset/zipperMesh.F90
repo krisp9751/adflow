@@ -1,4 +1,6 @@
 module zipperMesh
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 contains
 
     !

@@ -5,8 +5,8 @@ module oversetData
     use block, only: fringeType
     use kdtree2_module, only: kdtree2
 #ifndef USE_TAPENADE
-#include <petsc/finclude/petsc.h>
-    use petsc
+#include <petsc/finclude/petscksp.h>
+    use petscksp
     implicit none
 
 #endif

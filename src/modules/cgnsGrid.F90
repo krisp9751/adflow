@@ -186,6 +186,9 @@ module cgnsGrid
 
         integer(kind=intType), pointer, dimension(:) :: donorFaceIDs
 
+        ! Nodal index ranges [3, 2, nDonorBlocks] (min/max i,j,k) on each donor block.
+        integer(kind=intType), pointer, dimension(:, :, :) :: donorRanges
+
         ! Whether or not the subface is a periodic boundary.
 
         logical :: periodic

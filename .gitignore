@@ -59,3 +59,12 @@ tests/output_files/*.plt
 
 # for mac users
 *.DS_Store
+
+# Commercial-clean local dependency builds & Python caches
+deps/
+obj/
+mod/
+lib/
+__pycache__/
+*.pyc
+

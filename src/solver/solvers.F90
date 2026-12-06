@@ -918,6 +918,7 @@ contains
         use flowVarRefState, only: nwf
         use residuals, only: residual, initres, sourceTerms
         use solverUtils, only: timeStep
+        use turboBC, only: updateTurboBCs
         implicit none
         !
         !      Local parameter
@@ -1010,6 +1011,9 @@ contains
         ! we need to re-set the orders converged to 16 as it might have been modified in the previous iteration
         ordersConverged = 16.0_realType
 
+        ! Update turbomachinery BCs (radial inlet / rad-eq / mixing planes) before initial residual
+        call updateTurboBCs(groundLevel, .true.)
+
         ! Evaluate the initial residual
         call computeResidualNK
 
@@ -1055,6 +1059,9 @@ contains
             CFLMonitor = CFL
             stepMonitor = 1.0
             linResMonitor = -1
+
+            ! Update turbomachinery mixing planes and radial-equilibrium BCs once per outer step
+            call updateTurboBCs(currentLevel, .false.)
 
             ! Determine what type of update to do:
             if (currentLevel > 1) then

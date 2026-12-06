@@ -569,16 +569,11 @@ contains
 
         else
 
-            ! Not enough data is prescribed. Print an error message
-            ! and exit.
-
-#ifndef USE_TAPENADE
-            write (errorMessage, strings) "Zone ", trim(cgnsDoms(nbkGlobal)%zonename), &
-                ", boundary subface ", trim(cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%bocoName), &
-                ": Not enough data specified for subsonic inlet"
-
-            call terminate("BCDataSubsonicInflow", errorMessage)
-#endif
+            ! Default fallback when no CGNS BCDataSet is provided (e.g. mixing-plane
+            ! or radial-profile inlets configured from Python): initialize to freestream
+            ! total conditions pointing inward along the negative face outward normal.
+            BCData(boco)%subsonicInletTreatment = totalConditions
+            call defaultSubsonicInlet
 
         end if
 
@@ -924,6 +919,40 @@ contains
 #endif
         end subroutine totalSubsonicInlet
 
+        subroutine defaultSubsonicInlet
+            use constants
+            use inputPhysics, only: gammaConstant, RGasDim
+            use flowVarRefState, only: pInfCorr, wInf, pRef, TRef, HRef, RGas
+            implicit none
+            integer(kind=intType) :: i, j
+            real(kind=realType) :: q2, ts, gm1, a2, m2, fac, ptDef, ttDef, hDim, nx, ny, nz, nmag
+
+            gm1 = gammaConstant - one
+            q2 = wInf(ivx)**2 + wInf(ivy)**2 + wInf(ivz)**2
+            ts = pInfCorr / (wInf(irho) * RGas)
+            a2 = gammaConstant * RGas * ts
+            m2 = q2 / max(a2, eps)
+            fac = one + half * gm1 * m2
+            ttDef = ts * fac
+            ptDef = pInfCorr * (fac**(gammaConstant / gm1))
+            call computeHtot(ttDef * TRef, hDim)
+
+            do j = jBeg, jEnd
+                do i = iBeg, iEnd
+                    BCData(boco)%ptInlet(i, j) = ptDef
+                    BCData(boco)%ttInlet(i, j) = ttDef
+                    BCData(boco)%htInlet(i, j) = hDim / HRef
+                    nx = -BCData(boco)%norm(i, j, 1)
+                    ny = -BCData(boco)%norm(i, j, 2)
+                    nz = -BCData(boco)%norm(i, j, 3)
+                    nmag = sqrt(max(eps, nx * nx + ny * ny + nz * nz))
+                    BCData(boco)%flowXdirInlet(i, j) = nx / nmag
+                    BCData(boco)%flowYdirInlet(i, j) = ny / nmag
+                    BCData(boco)%flowZdirInlet(i, j) = nz / nmag
+                end do
+            end do
+        end subroutine defaultSubsonicInlet
+
     end subroutine BCDataSubsonicInflow
 
     subroutine BCDataSubsonicOutflow(boco, bcVarArray, iBeg, iEnd, jBeg, jEnd)
@@ -936,7 +965,7 @@ contains
         use cgnsNames
         use blockPointers, only: BCData, nbkGlobal, BCFaceID
         use utils, only: terminate, siPressure
-        use flowVarRefState, only: pRef
+        use flowVarRefState, only: pRef, pInfCorr
 #ifndef USE_TAPENADE
         use commonFormats, only: strings
 #endif
@@ -958,20 +987,17 @@ contains
 
         character(len=maxStringLen) :: errorMessage
 
-        ! Write an error message and terminate if it was not
-        ! possible to determine the static pressure.
+        ! Fallback to freestream static pressure if no CGNS BCDataSet is present
+        ! (e.g., mixing-plane or radial-equilibrium outlets configured from Python).
 
-#ifndef USE_TAPENADE
         if (.not. bcVarPresent(1)) then
-
-            write (errorMessage, strings) "Zone ", trim(cgnsDoms(nbkGlobal)%zonename), &
-                ", boundary subface ", trim(cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%bocoName), &
-                ": Static pressure not specified for subsonic outlet"
-
-            call terminate("BCDataSubsonicOutflow", errorMessage)
-
+            do j = jBeg, jEnd
+                do i = iBeg, iEnd
+                    BCData(boco)%ps(i, j) = pInfCorr
+                end do
+            end do
+            return
         end if
-#endif
 
         ! Convert to SI-units and store the pressure in ps.
 
@@ -1443,6 +1469,7 @@ contains
                     ! boundary condition data sets and the data sets a bit easier.
 
                     cgnsBoco = cgnsSubface(j)
+                    if (cgnsBoco <= 0) cycle
                     nDataSet = cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%nDataSet
                     dataSet => cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
 
@@ -1540,6 +1567,7 @@ contains
                     ! boundary condition data sets and the data sets a bit easier.
 
                     cgnsBoco = cgnsSubface(j)
+                    if (cgnsBoco <= 0) cycle
                     nDataSet = cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%nDataSet
                     dataSet => cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
                     dataSetd => cgnsDomsd(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
@@ -1645,6 +1673,7 @@ contains
                     ! boundary condition data sets and the data sets a bit easier.
 
                     cgnsBoco = cgnsSubface(j)
+                    if (cgnsBoco <= 0) cycle
                     nDataSet = cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%nDataSet
                     dataSet => cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
                     dataSetd => cgnsDomsd(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
@@ -2636,6 +2665,7 @@ contains
         use iteration, only: groundLevel
         use utils, only: setPointers, terminate
         use inputIteration, only: printBCWarnings
+        use turboBC, only: reapplyTurboBCs
         implicit none
         !
         !      Subroutine arguments.
@@ -2687,6 +2717,7 @@ contains
                     ! boundary condition data sets and the data sets a bit easier.
 
                     cgnsBoco = cgnsSubface(j)
+                    if (cgnsBoco <= 0) cycle
                     nDataSet = cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%nDataSet
                     dataSet => cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
 
@@ -2888,6 +2919,7 @@ contains
 
         end if checkInit
 #endif
+        call reapplyTurboBCs()
     end subroutine setBCDataFineGrid
 #ifndef USE_COMPLEX
     subroutine setBCDataFineGrid_d(initializationPart)
@@ -2941,6 +2973,7 @@ contains
                     ! boundary condition data sets and the data sets a bit easier.
 
                     cgnsBoco = cgnsSubface(j)
+                    if (cgnsBoco <= 0) cycle
                     nDataSet = cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%nDataSet
                     dataSet => cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
                     dataSetd => cgnsDomsd(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
@@ -3036,6 +3069,7 @@ contains
                     ! boundary condition data sets and the data sets a bit easier.
 
                     cgnsBoco = cgnsSubface(j)
+                    if (cgnsBoco <= 0) cycle
                     nDataSet = cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%nDataSet
                     dataSet => cgnsDoms(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet
                     dataSetd => cgnsDomsd(nbkGlobal)%bocoInfo(cgnsBoco)%dataSet

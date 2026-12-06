@@ -3,8 +3,8 @@ module NKSolver
     use constants
 
     ! MPI comes from constants, so we need to avoid MPIF_H in PETSc
-#include <petsc/finclude/petsc.h>
-    use petsc
+#include <petsc/finclude/petscksp.h>
+    use petscksp
     implicit none
 
     ! PETSc Matrices:
@@ -1643,8 +1643,8 @@ end module NKSolver
 module ANKSolver
 
     use constants
-#include <petsc/finclude/petsc.h>
-    use petsc
+#include <petsc/finclude/petscksp.h>
+    use petscksp
     implicit none
 
     Mat dRdw, dRdwPre, timeStepMat

@@ -2,8 +2,8 @@ module surfaceFamilies
 
     use constants
 #ifndef USE_TAPENADE
-#include <petsc/finclude/petsc.h>
-    use petsc
+#include <petsc/finclude/petscksp.h>
+    use petscksp
     implicit none
 
     type familyExchange

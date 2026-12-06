@@ -957,6 +957,8 @@ contains
                         zonename = "MDot"
                     case (bcThrust)
                         zonename = "Thrust"
+                    case (B2BMismatch)
+                        zonename = "GGI"
                     case (SlidingInterface)
                         zonename = "Sliding"
                     case (OversetOuterBound)

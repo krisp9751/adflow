@@ -663,8 +663,8 @@ contains
         use ADjointVars
         use inputTimeSpectral
         use utils, only: EChk, setPointers
-#include <petsc/finclude/petsc.h>
-        use petsc
+#include <petsc/finclude/petscksp.h>
+        use petscksp
         implicit none
 
         ! PETSc Arguments
@@ -733,8 +733,8 @@ contains
         use inputTimeSpectral
         use flowvarrefstate
         use communication
-#include <petsc/finclude/petsc.h>
-        use petsc
+#include <petsc/finclude/petscksp.h>
+        use petscksp
         implicit none
 
         ! PETSc Arguments
@@ -766,8 +766,8 @@ contains
         use inputTimeSpectral
         use flowVarRefState
         use utils, only: EChk, setPointers
-#include <petsc/finclude/petsc.h>
-        use petsc
+#include <petsc/finclude/petscksp.h>
+        use petscksp
         implicit none
 
         ! PETSc Arguments

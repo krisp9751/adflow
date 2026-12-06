@@ -81,6 +81,8 @@ contains
 
             flowDoms(nn, level, 1)%cgnsBlockID = &
                 flowDoms(nn, levm1, 1)%cgnsBlockID
+            flowDoms(nn, level, 1)%sectionID = &
+                flowDoms(nn, levm1, 1)%sectionID
             flowDoms(nn, level, 1)%blockIsMoving = &
                 flowDoms(nn, levm1, 1)%blockIsMoving
             flowDoms(nn, level, 1)%addGridVelocities = &
@@ -738,6 +740,8 @@ contains
                     flowDoms(nn, level, 1)%blockIsMoving
                 flowDoms(nn, level, mm)%cgnsBlockID = &
                     flowDoms(nn, level, 1)%cgnsBlockID
+                flowDoms(nn, level, mm)%sectionID = &
+                    flowDoms(nn, level, 1)%sectionID
 
                 flowDoms(nn, level, mm)%addGridVelocities = &
                     flowDoms(nn, level, 1)%addGridVelocities

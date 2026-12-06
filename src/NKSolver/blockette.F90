@@ -78,11 +78,11 @@ contains
         use BCRoutines, only: applyallBC_block
         use bcdata, only: setBCData, setBCDataFineGrid
         use turbbcRoutines, only: applyallTurbBCthisblock, bcTurbTreatment
-        use inputPhysics, only: turbProd, equationMode, equations, turbModel
+        use inputPhysics, only: turbProd, equationMode, equations, turbModel, wallFunctions
         use inputDiscretization, only: lowSpeedPreconditioner, useApproxWallDistance, useBlockettes
         use inputTimeSpectral, only: nTimeIntervalsSpectral
         use flowUtils, only: computeLamViscosity, computePressureSimple, adjustInflowAngle
-        use flowVarRefState, only: nwf, nw, nt1, nt2
+        use flowVarRefState, only: nwf, nw, nt1, nt2, viscous
         use initializeFlow, only: referenceState
         use section, only: sections, nSections
         use iteration, only: rFil, currentLevel
@@ -97,6 +97,8 @@ contains
         use inputOverset, only: oversetUpdateMode
         use oversetCommUtilities, only: updateOversetConnectivity
         use actuatorRegionData, only: nActuatorRegions
+        use solverUtils, only: utauWF_dw, zeroTurbWallFuncRes_block
+        use ggiInterface, only: setGGIPorosity, addConservativeGGIFluxes
         implicit none
 
         ! Input/Output
@@ -262,6 +264,9 @@ contains
             end do
         end if
 
+        ! Zero standard fluxes on B2BMismatch faces so reciprocal supermesh fluxes replace them
+        if (flowRes) call setGGIPorosity(currentLevel, noFlux)
+
         ! Main loop for the residual...This is where the blockette magic happens.
         spsLoop: do sps = 1, nTimeIntervalsSpectral
             blockLoop: do nn = 1, nDom
@@ -269,10 +274,18 @@ contains
 
                 rFil = one
                 blockettes: if (useBlockettes) then
-                    call blocketteResCore(dissApprox, viscApprox, updateIntermed, flowRes, turbRes, storeWall)
+                    call blocketteResCore(dissApprox, viscApprox, updateIntermed, flowRes, turbRes, &
+                                          storeWall .or. (wallFunctions .and. flowRes .and. viscous .and. (.not. viscApprox)))
+                    if (wallFunctions .and. flowRes .and. viscous .and. (.not. viscApprox)) then
+                        call utauWF_dw(one)
+                    end if
                 else
                     call blockResCore(dissApprox, viscApprox, updateIntermed, flowRes, turbRes, storeWall, nn, sps)
                 end if blockettes
+
+                if (wallFunctions .and. equations == RANSEquations .and. turbRes) then
+                    call zeroTurbWallFuncRes_block
+                end if
 
                 if (currentLevel == 1) then
                     do iRegion = 1, nActuatorRegions
@@ -281,6 +294,11 @@ contains
                 end if
             end do blockLoop
         end do spsLoop
+
+        if (flowRes) then
+            call setGGIPorosity(currentLevel, normalFlux)
+            call addConservativeGGIFluxes(currentLevel, dissApprox, viscApprox, one)
+        end if
 
         ! Compute the final solution values
         if (present(famLists)) then

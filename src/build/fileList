@@ -1,5 +1,33 @@
 fortranFilesNoOpt=	modules/precision.F90\
 		utils/genericISNAN.F90\
+		inputParam/inputParamRoutines.F90\
+		output/tecplotIO.F90\
+		adjoint/outputReverse/ALEUtils_b.f90\
+		adjoint/outputReverse/actuatorRegion_b.f90\
+		adjoint/outputReverse/BCData_b.f90\
+		adjoint/outputReverse/BCExtra_b.F90\
+		adjoint/outputReverse/BCRoutines_b.f90\
+		adjoint/outputReverse/adjointExtra_b.f90\
+		adjoint/outputReverse/flowUtils_b.f90\
+		adjoint/outputReverse/fluxes_b.f90\
+		adjoint/outputReverse/initializeFlow_b.f90\
+		adjoint/outputReverse/oversetUtilities_b.f90\
+		adjoint/outputReverse/residuals_b.f90\
+		adjoint/outputReverse/sa_b.f90\
+		adjoint/outputReverse/solverUtils_b.f90\
+		adjoint/outputReverse/surfaceIntegrations_b.f90\
+		adjoint/outputReverse/turbBCRoutines_b.f90\
+		adjoint/outputReverse/turbUtils_b.f90\
+		adjoint/outputReverse/utils_b.f90\
+		adjoint/outputReverse/zipperIntegrations_b.f90\
+		adjoint/outputReverseFast/flowUtils_fast_b.f90\
+		adjoint/outputReverseFast/fluxes_fast_b.f90\
+		adjoint/outputReverseFast/residuals_fast_b.f90\
+		adjoint/outputReverseFast/sa_fast_b.f90\
+		adjoint/outputReverseFast/solverUtils_fast_b.f90\
+		adjoint/outputReverseFast/turbBCRoutines_fast_b.f90\
+		adjoint/outputReverseFast/turbUtils_fast_b.f90\
+		adjoint/outputReverseFast/utils_fast_b.f90\
 
 fortranFiles=	ADT/adtUtils.F90\
 		ADT/adtBuild.F90\
@@ -18,8 +46,6 @@ fortranFiles=	ADT/adtUtils.F90\
 		\
 		initFlow/variableReading.F90\
 		initFlow/initializeFlow.F90\
-		\
-		inputParam/inputParamRoutines.F90\
 		\
 		modules/su_cgns.F90\
 		modules/constants.F90\
@@ -52,13 +78,14 @@ fortranFiles=	ADT/adtUtils.F90\
 		modules/BCDataMod.F90\
 		modules/userSurfaceIntegrationData.F90\
 		modules/actuatorRegionData.F90\
+		modules/ggiCommData.F90\
+		modules/turboBCData.F90\
 		\
 		NKSolver/NKSolvers.F90\
 		NKSolver/blockette.F90\
 		\
 		output/outputMod.F90\
 		output/writeCGNSSurface.F90\
-		output/tecplotIO.F90\
 		output/writeCGNSGrid.F90\
 		output/writeCGNSVolume.F90\
 		output/writeSol.F90\
@@ -105,6 +132,8 @@ fortranFiles=	ADT/adtUtils.F90\
 		solver/multiGrid.F90\
 		solver/solvers.F90\
 		solver/amg.F90\
+		solver/ggiInterface.F90\
+		solver/turboBC.F90\
 		\
 		turbulence/turbMod.F90\
 		turbulence/turbBCRoutines.F90\
@@ -151,39 +180,10 @@ fortranFiles=	ADT/adtUtils.F90\
 		adjoint/outputForward/utils_d.f90\
 		adjoint/outputForward/wallDistance_d.f90\
 		adjoint/outputForward/zipperIntegrations_d.f90\
-		\
-		adjoint/outputReverse/ALEUtils_b.f90\
-		adjoint/outputReverse/actuatorRegion_b.f90\
-		adjoint/outputReverse/BCData_b.f90\
-		adjoint/outputReverse/BCExtra_b.F90\
-		adjoint/outputReverse/BCRoutines_b.f90\
-		adjoint/outputReverse/adjointExtra_b.f90\
-		adjoint/outputReverse/flowUtils_b.f90\
-		adjoint/outputReverse/fluxes_b.f90\
-		adjoint/outputReverse/initializeFlow_b.f90\
-		adjoint/outputReverse/oversetUtilities_b.f90\
-		adjoint/outputReverse/residuals_b.f90\
-		adjoint/outputReverse/sa_b.f90\
-		adjoint/outputReverse/solverUtils_b.f90\
-		adjoint/outputReverse/surfaceIntegrations_b.f90\
-		adjoint/outputReverse/turbBCRoutines_b.f90\
-		adjoint/outputReverse/turbUtils_b.f90\
-		adjoint/outputReverse/utils_b.f90\
 		adjoint/outputReverse/wallDistance_b.f90\
-		adjoint/outputReverse/zipperIntegrations_b.f90\
-		\
-		adjoint/outputReverseFast/flowUtils_fast_b.f90\
-		adjoint/outputReverseFast/fluxes_fast_b.f90\
-		adjoint/outputReverseFast/residuals_fast_b.f90\
-		adjoint/outputReverseFast/sa_fast_b.f90\
-		adjoint/outputReverseFast/solverUtils_fast_b.f90\
-		adjoint/outputReverseFast/turbBCRoutines_fast_b.f90\
-		adjoint/outputReverseFast/turbUtils_fast_b.f90\
-		adjoint/outputReverseFast/utils_fast_b.f90\
 
 
-cFiles = 	metis-4.0/metis.c\
-		utils/connect_signals.c\
+cFiles = 	utils/connect_signals.c\
 		adjoint/initPETScWrap.c\
-		partitioning/metisInterface.c\
+		partitioning/scotchInterface.c\
 		adjoint/ADFirstAidKit/adStack.c

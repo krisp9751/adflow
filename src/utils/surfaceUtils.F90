@@ -1,4 +1,6 @@
 module surfaceUtils
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 
 contains
 

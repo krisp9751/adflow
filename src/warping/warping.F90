@@ -1,4 +1,6 @@
 module warping
+#include <petsc/finclude/petscksp.h>
+    use petscksp
 
     ! This module cotains the required inferface functions for using an
     ! external mesh warping utility with ADflow

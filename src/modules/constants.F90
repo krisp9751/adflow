@@ -5,8 +5,7 @@ module constants
 
     use precision
 #ifndef USE_TAPENADE
-#include <petsc/finclude/petsc.h>
-    use petsc
+    use mpi
 #endif
     implicit none
     save

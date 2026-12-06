@@ -1469,6 +1469,65 @@ python module libadflow
           end subroutine getfam
         end module surfacefamilies
 
+        module turbobc ! in :test:turboBC.F90
+          subroutine clearallturbobcs()
+          end subroutine clearallturbobcs
+          subroutine setturbobcupdateparams(updatefreq,freezeupdates)
+            integer(kind=inttype) intent(in) :: updatefreq
+            logical intent(in) :: freezeupdates
+          end subroutine setturbobcupdateparams
+          subroutine setradialinletprofile(famnamein,npts,rtab,pttab,tttab,alphadegtab,phidegtab,nutildetab,axisin,originin)
+            character*(*) intent(in) :: famnamein
+            integer(kind=inttype), optional,intent(in),check(len(rtab)>=npts),depend(rtab) :: npts=len(rtab)
+            real(kind=realtype) dimension(npts),intent(in) :: rtab
+            real(kind=realtype) dimension(npts),intent(in),depend(npts) :: pttab
+            real(kind=realtype) dimension(npts),intent(in),depend(npts) :: tttab
+            real(kind=realtype) dimension(npts),intent(in),depend(npts) :: alphadegtab
+            real(kind=realtype) dimension(npts),intent(in),depend(npts) :: phidegtab
+            real(kind=realtype) dimension(npts),intent(in),depend(npts) :: nutildetab
+            real(kind=realtype) dimension(3),intent(in) :: axisin
+            real(kind=realtype) dimension(3),intent(in) :: originin
+          end subroutine setradialinletprofile
+          subroutine setradialequilibriumoutflow(famnamein,pmidsi,relax,nbands,axisin,originin)
+            character*(*) intent(in) :: famnamein
+            real(kind=realtype) intent(in) :: pmidsi
+            real(kind=realtype) intent(in) :: relax
+            integer(kind=inttype) intent(in) :: nbands
+            real(kind=realtype) dimension(3),intent(in) :: axisin
+            real(kind=realtype) dimension(3),intent(in) :: originin
+          end subroutine setradialequilibriumoutflow
+          subroutine addmixingplane(upfamin,downfamin,nbands,relax,machlimit,turbtransfer,axisin,originin)
+            character*(*) intent(in) :: upfamin
+            character*(*) intent(in) :: downfamin
+            integer(kind=inttype) intent(in) :: nbands
+            real(kind=realtype) intent(in) :: relax
+            real(kind=realtype) intent(in) :: machlimit
+            logical intent(in) :: turbtransfer
+            real(kind=realtype) dimension(3),intent(in) :: axisin
+            real(kind=realtype) dimension(3),intent(in) :: originin
+          end subroutine addmixingplane
+          subroutine getmixingplanemassflows(mpindex,mdotup,mdotdown)
+            integer(kind=inttype) intent(in) :: mpindex
+            real(kind=realtype) intent(out) :: mdotup
+            real(kind=realtype) intent(out) :: mdotdown
+          end subroutine getmixingplanemassflows
+          subroutine updateturbobcs(level,forceupdate)
+            integer(kind=inttype) intent(in) :: level
+            logical intent(in) :: forceupdate
+          end subroutine updateturbobcs
+          subroutine extractplanespanwise(famnamein,nbands,axisin,originin,machlimit,outtable,nvalidout,mdotpassage,mdotfull)
+            character*(*) intent(in) :: famnamein
+            integer(kind=inttype) intent(in) :: nbands
+            real(kind=realtype) dimension(3),intent(in) :: axisin
+            real(kind=realtype) dimension(3),intent(in) :: originin
+            real(kind=realtype) intent(in) :: machlimit
+            real(kind=realtype) dimension(16,nbands),intent(out),depend(nbands) :: outtable
+            integer(kind=inttype) intent(out) :: nvalidout
+            real(kind=realtype) intent(out) :: mdotpassage
+            real(kind=realtype) intent(out) :: mdotfull
+          end subroutine extractplanespanwise
+        end module turbobc
+
 ! ================ bare subroutines =============
 
         subroutine writesol(famlist,nfamlist) ! in :test:writeSol.F90

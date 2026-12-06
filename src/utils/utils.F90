@@ -3252,7 +3252,7 @@ contains
         ! module blockPointers it is known to which block the data
         ! belongs.
 
-        sectionID = 1 ! We currently are only ever allowed 1 section
+        sectionID = max(1_intType, flowDoms(nn, mm, ll)%sectionID)
         nbkLocal = nn
         nbkGlobal = flowDoms(nn, mm, ll)%cgnsBlockID
         mgLevel = mm
@@ -4740,13 +4740,18 @@ contains
         use inputPhysics, only: cpmin_family, sepSenMaxFamily
         use ADjointPETSc
         use cgnsGrid
+        use ggiCommData, only: releaseGGIComm
+        use turboBCData, only: clearTurboBCs
         implicit none
         !
         !      Local variables
         !
         integer :: ierr
 
-        integer(kind=intType) :: nn, sps
+        integer(kind=intType) :: nn, mm, sps
+
+        call releaseGGIComm()
+        call clearTurboBCs()
 
         ! Release the memory of flowDoms of the finest grid and of the
         ! array flowDoms afterwards.
@@ -4804,8 +4809,17 @@ contains
                 if (associated(cgnsDoms(nn)%conn1to1)) &
                     deallocate (cgnsDoms(nn)%conn1to1)
 
-                if (associated(cgnsDoms(nn)%connNonMatchAbutting)) &
+                if (associated(cgnsDoms(nn)%connNonMatchAbutting)) then
+                    do mm = 1, cgnsDoms(nn)%nNonMatchAbutting
+                        if (associated(cgnsDoms(nn)%connNonMatchAbutting(mm)%donorBlocks)) &
+                            deallocate (cgnsDoms(nn)%connNonMatchAbutting(mm)%donorBlocks)
+                        if (associated(cgnsDoms(nn)%connNonMatchAbutting(mm)%donorFaceIDs)) &
+                            deallocate (cgnsDoms(nn)%connNonMatchAbutting(mm)%donorFaceIDs)
+                        if (associated(cgnsDoms(nn)%connNonMatchAbutting(mm)%donorRanges)) &
+                            deallocate (cgnsDoms(nn)%connNonMatchAbutting(mm)%donorRanges)
+                    end do
                     deallocate (cgnsDoms(nn)%connNonMatchAbutting)
+                end if
 
                 if (associated(cgnsDoms(nn)%bocoInfo)) &
                     deallocate (cgnsDoms(nn)%bocoInfo)

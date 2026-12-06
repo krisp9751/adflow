@@ -8,7 +8,6 @@ dirs:=	adjoint\
 	initFlow\
 	inputParam\
 	NKSolver\
-	metis-4.0\
 	modules\
 	output\
 	overset\

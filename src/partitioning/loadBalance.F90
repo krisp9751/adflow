@@ -729,7 +729,7 @@ contains
             tmpBlock%jBegor = 1; tmpBlock%jEndor = tmpBlock%jl
             tmpBlock%kBegor = 1; tmpBlock%kEndor = tmpBlock%kl
 
-            tmpBlock%nBocos = cgnsDoms(cgnsID)%nBocos
+            tmpBlock%nBocos = cgnsDoms(cgnsID)%nBocos + cgnsDoms(cgnsID)%nNonMatchAbutting
             tmpBlock%n1to1 = cgnsDoms(cgnsID)%n1to1
             tmpBlock%nSubface = tmpBlock%nBocos + tmpBlock%n1to1
 
@@ -771,11 +771,26 @@ contains
                 tmpBlock%BCType(nn) = cgnsDoms(cgnsID)%bocoInfo(nn)%BCType
             end do
 
+            ! Non-matching abutting (GGI) subfaces.
+            do mm = 1, cgnsDoms(cgnsID)%nNonMatchAbutting
+                nn = mm + cgnsDoms(cgnsID)%nBocos
+
+                tmpBlock%inBeg(nn) = cgnsDoms(cgnsID)%connNonMatchAbutting(mm)%iBeg
+                tmpBlock%jnBeg(nn) = cgnsDoms(cgnsID)%connNonMatchAbutting(mm)%jBeg
+                tmpBlock%knBeg(nn) = cgnsDoms(cgnsID)%connNonMatchAbutting(mm)%kBeg
+
+                tmpBlock%inEnd(nn) = cgnsDoms(cgnsID)%connNonMatchAbutting(mm)%iEnd
+                tmpBlock%jnEnd(nn) = cgnsDoms(cgnsID)%connNonMatchAbutting(mm)%jEnd
+                tmpBlock%knEnd(nn) = cgnsDoms(cgnsID)%connNonMatchAbutting(mm)%kEnd
+
+                tmpBlock%BCType(nn) = B2BMismatch
+            end do
+
             ! And the internal block faces; set the boundary condition to
             ! B2BMatch.
 
             do mm = 1, cgnsDoms(cgnsID)%n1to1
-                nn = mm + cgnsDoms(cgnsID)%nBocos
+                nn = mm + tmpBlock%nBocos
 
                 tmpBlock%inBeg(nn) = cgnsDoms(cgnsID)%conn1to1(mm)%iBeg
                 tmpBlock%jnBeg(nn) = cgnsDoms(cgnsID)%conn1to1(mm)%jBeg
@@ -1295,6 +1310,9 @@ contains
             case (Extrap)
                 bcPrior(i) = 15
 
+            case (B2BMismatch)
+                bcPrior(i) = 18
+
             case (SlidingInterface)
                 bcPrior(i) = 19
 
@@ -1487,7 +1505,7 @@ contains
                 ! Do an allocation for the subface info. NAlloc is such
                 ! that no reallocation is needed for the boundary info.
 
-                nAlloc = cgnsDoms(i)%nBocos + cgnsDoms(i)%n1to1
+                nAlloc = cgnsDoms(i)%nBocos + cgnsDoms(i)%nNonMatchAbutting + cgnsDoms(i)%n1to1
 
                 allocate (blocks(ii)%BCType(nAlloc), &
                           blocks(ii)%BCFaceID(nAlloc), &
@@ -1760,6 +1778,74 @@ contains
             end if overlap
 
         end do bocoLoop
+
+        ! Non-matching abutting (GGI) subfaces stored in 1..nBocos with
+        ! BCType = B2BMismatch and negative cgnsSubface = -j indexing connNonMatchAbutting(j).
+        nonMatchLoop: do j = 1, cgnsDoms(cgnsID)%nNonMatchAbutting
+
+            iBeg = min(cgnsDoms(cgnsID)%connNonMatchAbutting(j)%iBeg, &
+                       cgnsDoms(cgnsID)%connNonMatchAbutting(j)%iEnd)
+            iEnd = max(cgnsDoms(cgnsID)%connNonMatchAbutting(j)%iBeg, &
+                       cgnsDoms(cgnsID)%connNonMatchAbutting(j)%iEnd)
+
+            jBeg = min(cgnsDoms(cgnsID)%connNonMatchAbutting(j)%jBeg, &
+                       cgnsDoms(cgnsID)%connNonMatchAbutting(j)%jEnd)
+            jEnd = max(cgnsDoms(cgnsID)%connNonMatchAbutting(j)%jBeg, &
+                       cgnsDoms(cgnsID)%connNonMatchAbutting(j)%jEnd)
+
+            kBeg = min(cgnsDoms(cgnsID)%connNonMatchAbutting(j)%kBeg, &
+                       cgnsDoms(cgnsID)%connNonMatchAbutting(j)%kEnd)
+            kEnd = max(cgnsDoms(cgnsID)%connNonMatchAbutting(j)%kBeg, &
+                       cgnsDoms(cgnsID)%connNonMatchAbutting(j)%kEnd)
+
+            if (iBeg <= blocks(ii)%iEndor .and. iEnd >= blocks(ii)%iBegor .and. &
+                jBeg <= blocks(ii)%jEndor .and. jEnd >= blocks(ii)%jBegor .and. &
+                kBeg <= blocks(ii)%kEndor .and. kEnd >= blocks(ii)%kBegor) then
+
+                iBeg = max(blocks(ii)%iBegor, iBeg)
+                iEnd = min(blocks(ii)%iEndor, iEnd)
+                jBeg = max(blocks(ii)%jBegor, jBeg)
+                jEnd = min(blocks(ii)%jEndor, jEnd)
+                kBeg = max(blocks(ii)%kBegor, kBeg)
+                kEnd = min(blocks(ii)%kEndor, kEnd)
+
+                mm = 0
+                if (iBeg == iEnd) mm = mm + 1
+                if (jBeg == jEnd) mm = mm + 1
+                if (kBeg == kEnd) mm = mm + 1
+                if (mm /= 1) cycle
+
+                jj = jj + 1
+                blocks(ii)%inBeg(jj) = iBeg - blocks(ii)%iBegor + 1
+                blocks(ii)%inEnd(jj) = iEnd - blocks(ii)%iBegor + 1
+                blocks(ii)%jnBeg(jj) = jBeg - blocks(ii)%jBegor + 1
+                blocks(ii)%jnEnd(jj) = jEnd - blocks(ii)%jBegor + 1
+                blocks(ii)%knBeg(jj) = kBeg - blocks(ii)%kBegor + 1
+                blocks(ii)%knEnd(jj) = kEnd - blocks(ii)%kBegor + 1
+
+                if (iBeg == iEnd) then
+                    blocks(ii)%BCFaceID(jj) = iMax
+                    if (iBeg == blocks(ii)%iBegor) blocks(ii)%BCFaceID(jj) = iMin
+                else if (jBeg == jEnd) then
+                    blocks(ii)%BCFaceID(jj) = jMax
+                    if (jBeg == blocks(ii)%jBegor) blocks(ii)%BCFaceID(jj) = jMin
+                else
+                    blocks(ii)%BCFaceID(jj) = kMax
+                    if (kBeg == blocks(ii)%kBegor) blocks(ii)%BCFaceID(jj) = kMin
+                end if
+
+                blocks(ii)%dinBeg(jj) = 0; blocks(ii)%dinEnd(jj) = 0
+                blocks(ii)%djnBeg(jj) = 0; blocks(ii)%djnEnd(jj) = 0
+                blocks(ii)%dknBeg(jj) = 0; blocks(ii)%dknEnd(jj) = 0
+                blocks(ii)%neighBlock(jj) = 0
+                blocks(ii)%l1(jj) = 0; blocks(ii)%l2(jj) = 0; blocks(ii)%l3(jj) = 0
+
+                blocks(ii)%BCType(jj) = B2BMismatch
+                blocks(ii)%cgnsSubface(jj) = -j
+                blocks(ii)%groupNum(jj) = 0
+            end if
+
+        end do nonMatchLoop
 
     end subroutine BCFacesSubblock
 
@@ -2663,9 +2749,9 @@ contains
             ubvec_temp(1) = real(ubvec(1))
             ubvec_temp(2) = real(ubvec(2))
 
-            call metisInterface(nVertex, nCon, xadj, adjncy, vwgt, &
-                                adjwgt, wgtflag, numflag, nParts, &
-                                ubvec_temp, options, edgecut, part)
+            call scotchPartitionInterface(nVertex, nCon, xadj, adjncy, vwgt, &
+                                          adjwgt, wgtflag, numflag, nParts, &
+                                          ubvec_temp, options, edgecut, part)
             ! Determine the number of blocks per processor.
 
             nBlockPerProc = 0
