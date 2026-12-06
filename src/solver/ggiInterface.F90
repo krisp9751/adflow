@@ -51,6 +51,7 @@ contains
                 if (allocated(ggiLevels(lvl)%recvHalo2)) deallocate (ggiLevels(lvl)%recvHalo2)
                 if (allocated(ggiLevels(lvl)%recvRot)) deallocate (ggiLevels(lvl)%recvRot)
                 if (allocated(ggiLevels(lvl)%recvPeriodic)) deallocate (ggiLevels(lvl)%recvPeriodic)
+                if (allocated(ggiLevels(lvl)%recvHasFacets)) deallocate (ggiLevels(lvl)%recvHasFacets)
                 if (allocated(ggiLevels(lvl)%recvFaceCenter)) deallocate (ggiLevels(lvl)%recvFaceCenter)
                 if (allocated(ggiLevels(lvl)%recvResidualS)) deallocate (ggiLevels(lvl)%recvResidualS)
                 if (allocated(ggiLevels(lvl)%stencilStart)) deallocate (ggiLevels(lvl)%stencilStart)
@@ -65,14 +66,26 @@ contains
                 if (allocated(ggiLevels(lvl)%facetRot)) deallocate (ggiLevels(lvl)%facetRot)
                 if (allocated(ggiLevels(lvl)%facetShift)) deallocate (ggiLevels(lvl)%facetShift)
                 if (allocated(ggiLevels(lvl)%facetPeriodic)) deallocate (ggiLevels(lvl)%facetPeriodic)
+                if (allocated(ggiLevels(lvl)%facetFlipped)) deallocate (ggiLevels(lvl)%facetFlipped)
+                if (allocated(ggiLevels(lvl)%facetRotAngles)) deallocate (ggiLevels(lvl)%facetRotAngles)
+                if (allocated(ggiLevels(lvl)%facetRotCenter)) deallocate (ggiLevels(lvl)%facetRotCenter)
+                if (allocated(ggiLevels(lvl)%facetTransVec)) deallocate (ggiLevels(lvl)%facetTransVec)
                 if (allocated(ggiLevels(lvl)%sendCounts)) deallocate (ggiLevels(lvl)%sendCounts)
                 if (allocated(ggiLevels(lvl)%sendDispls)) deallocate (ggiLevels(lvl)%sendDispls)
                 if (allocated(ggiLevels(lvl)%sendBlock)) deallocate (ggiLevels(lvl)%sendBlock)
+                if (allocated(ggiLevels(lvl)%sendFaceID)) deallocate (ggiLevels(lvl)%sendFaceID)
+                if (allocated(ggiLevels(lvl)%sendFaceIdx)) deallocate (ggiLevels(lvl)%sendFaceIdx)
                 if (allocated(ggiLevels(lvl)%sendInt1)) deallocate (ggiLevels(lvl)%sendInt1)
                 if (allocated(ggiLevels(lvl)%sendInt2)) deallocate (ggiLevels(lvl)%sendInt2)
                 if (allocated(ggiLevels(lvl)%sendHalo1)) deallocate (ggiLevels(lvl)%sendHalo1)
                 if (allocated(ggiLevels(lvl)%recvCounts)) deallocate (ggiLevels(lvl)%recvCounts)
                 if (allocated(ggiLevels(lvl)%recvDispls)) deallocate (ggiLevels(lvl)%recvDispls)
+                if (allocated(ggiLevels(lvl)%recvFaceCenterd)) deallocate (ggiLevels(lvl)%recvFaceCenterd)
+                if (allocated(ggiLevels(lvl)%recvResidualSd)) deallocate (ggiLevels(lvl)%recvResidualSd)
+                if (allocated(ggiLevels(lvl)%stencilWeightd)) deallocate (ggiLevels(lvl)%stencilWeightd)
+                if (allocated(ggiLevels(lvl)%facetSd)) deallocate (ggiLevels(lvl)%facetSd)
+                if (allocated(ggiLevels(lvl)%facetXd)) deallocate (ggiLevels(lvl)%facetXd)
+                ggiLevels(lvl)%derivAllocated = .false.
             end do
             deallocate (ggiLevels)
         end if
@@ -146,12 +159,14 @@ contains
         real(kind=realType) :: gap1, gap2, dAniso2, bestDist2
         real(kind=realType) :: rotMat(3, 3), rotCenter(3), transVec(3)
         real(kind=realType) :: facS(3), facX(3), facRot(3, 3), facShift(3), sumFacS(3), sumFacA
+        real(kind=realType) :: facAng(3), facCen(3), facTrn(3)
         real(kind=realType) :: locSignedArea, globSignedArea, locAbsArea, globAbsArea
-        logical :: isPer, hasFac, facPer, usedSnap
+        logical :: isPer, hasFac, facPer, facFlip, usedSnap
 
-        ! Packed face metadata: 14 ints per face
+        ! Packed face metadata: 17 ints per face
         ! (1)=rank, (2)=localBlock, (3)=cgnsBlock, (4)=bcFaceID, (5)=connIdx,
-        ! (6..8)=int1(i,j,k), (9..11)=int2(i,j,k), (12..14)=halo1(i,j,k)
+        ! (6..8)=int1(i,j,k), (9..11)=int2(i,j,k), (12..14)=halo1(i,j,k),
+        ! (15..17)=faceIdx(fi,fj,fk)
         integer(kind=intType), allocatable :: locInt(:, :), allInt(:, :)
         ! Packed face quad coords (12 reals) & exact ADflow outward area vector S_out (3 reals)
         real(kind=realType), allocatable :: locXYZ(:, :), allXYZ(:, :)
@@ -164,15 +179,17 @@ contains
         integer(kind=intType), allocatable :: tmpStDonor(:), tmpFacDonor(:)
         real(kind=realType), allocatable :: tmpStWeight(:)
         real(kind=realType), allocatable :: tmpFacS(:, :), tmpFacX(:, :), tmpFacRot(:, :, :), tmpFacShift(:, :)
-        logical, allocatable :: tmpFacPer(:)
+        real(kind=realType), allocatable :: tmpFacAng(:, :), tmpFacCen(:, :), tmpFacTrn(:, :)
+        logical, allocatable :: tmpFacPer(:), tmpFacFlip(:)
 
         ! Per-face candidate arrays
         integer(kind=intType), allocatable :: fDon(:)
         real(kind=realType), allocatable :: fS(:, :), fX(:, :), fRot(:, :, :), fShift(:, :), fArea(:)
-        logical, allocatable :: fPer(:)
+        real(kind=realType), allocatable :: fAng(:, :), fCen(:, :), fTrn(:, :)
+        logical, allocatable :: fPer(:), fFlip(:)
         integer(kind=intType) :: nFac, maxCand, nThinGlobal
 
-        ! MPI request-exchange buffers (10 ints per unique donor: blk, int1(3), int2(3), halo1(3))
+        ! MPI request-exchange buffers (14 ints per unique donor: blk, int1(3), int2(3), halo1(3), faceID, faceIdx(3))
         integer, allocatable :: reqSendCnt(:), reqRecvCnt(:), reqSendDpl(:), reqRecvDpl(:)
         integer(kind=intType), allocatable :: reqSendBuf(:), reqRecvBuf(:)
         integer(kind=intType), allocatable :: rankCursor(:), donorToSlot(:)
@@ -214,7 +231,7 @@ contains
         ggiLevels(level)%conservativeFlux = .true.
         ggiLevels(level)%nRecvFaces = nLocalFaces
 
-        allocate (locInt(14, max(1_intType, nLocalFaces)), &
+        allocate (locInt(17, max(1_intType, nLocalFaces)), &
                   locXYZ(12, max(1_intType, nLocalFaces)), &
                   locSout(3, max(1_intType, nLocalFaces)), &
                   locHalo2(3, max(1_intType, nLocalFaces)), &
@@ -363,12 +380,12 @@ contains
         do p = 1, nProc - 1
             dpls(p) = dpls(p - 1) + cnts(p - 1)
         end do
-        cntsInt = 14 * cnts; dplsInt = 14 * dpls
+        cntsInt = 17 * cnts; dplsInt = 17 * dpls
         cntsXYZ = 12 * cnts; dplsXYZ = 12 * dpls
         cnts3 = 3 * cnts; dpls3 = 3 * dpls
 
-        allocate (allInt(14, nGlobalFaces), allXYZ(12, nGlobalFaces), allSout(3, nGlobalFaces))
-        call mpi_allgatherv(locInt, int(14 * nLocalFaces), adflow_integer, &
+        allocate (allInt(17, nGlobalFaces), allXYZ(12, nGlobalFaces), allSout(3, nGlobalFaces))
+        call mpi_allgatherv(locInt, int(17 * nLocalFaces), adflow_integer, &
                             allInt, cntsInt, dplsInt, adflow_integer, ADflow_comm_world, ierr)
         call mpi_allgatherv(locXYZ, int(12 * nLocalFaces), adflow_real, &
                             allXYZ, cntsXYZ, dplsXYZ, adflow_real, ADflow_comm_world, ierr)
@@ -385,6 +402,7 @@ contains
                   ggiLevels(level)%recvHalo2(3, max(1_intType, nLocalFaces)), &
                   ggiLevels(level)%recvRot(3, 3, max(1_intType, nLocalFaces)), &
                   ggiLevels(level)%recvPeriodic(max(1_intType, nLocalFaces)), &
+                  ggiLevels(level)%recvHasFacets(max(1_intType, nLocalFaces)), &
                   ggiLevels(level)%recvFaceCenter(3, max(1_intType, nLocalFaces)), &
                   ggiLevels(level)%recvResidualS(3, max(1_intType, nLocalFaces)), &
                   ggiLevels(level)%stencilStart(max(1_intType, nLocalFaces)), &
@@ -396,11 +414,13 @@ contains
         allocate (tmpStDonor(nCapSt), tmpStWeight(nCapSt))
         nCapFac = max(64_intType, 8 * nLocalFaces)
         allocate (tmpFacDonor(nCapFac), tmpFacS(3, nCapFac), tmpFacX(3, nCapFac), &
-                  tmpFacRot(3, 3, nCapFac), tmpFacShift(3, nCapFac), tmpFacPer(nCapFac))
+                  tmpFacRot(3, 3, nCapFac), tmpFacShift(3, nCapFac), tmpFacPer(nCapFac), &
+                  tmpFacFlip(nCapFac), tmpFacAng(3, nCapFac), tmpFacCen(3, nCapFac), tmpFacTrn(3, nCapFac))
 
         maxCand = 64
         allocate (fDon(maxCand), fS(3, maxCand), fX(3, maxCand), &
-                  fRot(3, 3, maxCand), fShift(3, maxCand), fPer(maxCand), fArea(maxCand))
+                  fRot(3, 3, maxCand), fShift(3, maxCand), fPer(maxCand), fArea(maxCand), &
+                  fFlip(maxCand), fAng(3, maxCand), fCen(3, maxCand), fTrn(3, maxCand))
 
         nTotStencil = 0
         nTotFacets = 0
@@ -456,7 +476,8 @@ contains
             do df = 1, nGlobalFaces
                 if (df == gf) cycle
                 call computeCanonical2DFacet(gf, df, allInt, allXYZ, allSout, &
-                                             hasFac, facS, facX, facRot, facShift, facPer, areaOv)
+                                             hasFac, facS, facX, facRot, facShift, facPer, areaOv, &
+                                             facFlip, facAng, facCen, facTrn)
 
                 if (hasFac) then
                     nFac = nFac + 1
@@ -468,6 +489,10 @@ contains
                         call growReal2D(fShift, 3_intType, maxCand, 2 * maxCand)
                         call growLogArr(fPer, maxCand, 2 * maxCand)
                         call growRealArr(fArea, maxCand, 2 * maxCand)
+                        call growLogArr(fFlip, maxCand, 2 * maxCand)
+                        call growReal2D(fAng, 3_intType, maxCand, 2 * maxCand)
+                        call growReal2D(fCen, 3_intType, maxCand, 2 * maxCand)
+                        call growReal2D(fTrn, 3_intType, maxCand, 2 * maxCand)
                         maxCand = 2 * maxCand
                     end if
                     fDon(nFac) = df
@@ -477,6 +502,10 @@ contains
                     fShift(:, nFac) = facShift
                     fPer(nFac) = facPer
                     fArea(nFac) = areaOv
+                    fFlip(nFac) = facFlip
+                    fAng(:, nFac) = facAng
+                    fCen(:, nFac) = facCen
+                    fTrn(:, nFac) = facTrn
                     sumFacS = sumFacS + facS
                     sumFacA = sumFacA + areaOv
                     ! Signed area check: +areaOv if gf < df, -areaOv if gf > df -> global sum MUST be 0!
@@ -502,6 +531,10 @@ contains
                     call growReal3D(tmpFacRot, 3_intType, 3_intType, nCapFac, 2 * nCapFac)
                     call growReal2D(tmpFacShift, 3_intType, nCapFac, 2 * nCapFac)
                     call growLogArr(tmpFacPer, nCapFac, 2 * nCapFac)
+                    call growLogArr(tmpFacFlip, nCapFac, 2 * nCapFac)
+                    call growReal2D(tmpFacAng, 3_intType, nCapFac, 2 * nCapFac)
+                    call growReal2D(tmpFacCen, 3_intType, nCapFac, 2 * nCapFac)
+                    call growReal2D(tmpFacTrn, 3_intType, nCapFac, 2 * nCapFac)
                     nCapFac = 2 * nCapFac
                 end if
                 tmpFacDonor(nTotFacets) = fDon(i)
@@ -510,6 +543,10 @@ contains
                 tmpFacRot(:, :, nTotFacets) = fRot(:, :, i)
                 tmpFacShift(:, nTotFacets) = fShift(:, i)
                 tmpFacPer(nTotFacets) = fPer(i)
+                tmpFacFlip(nTotFacets) = fFlip(i)
+                tmpFacAng(:, nTotFacets) = fAng(:, i)
+                tmpFacCen(:, nTotFacets) = fCen(:, i)
+                tmpFacTrn(:, nTotFacets) = fTrn(:, i)
             end do
             ggiLevels(level)%facetEnd(f) = nTotFacets
 
@@ -519,6 +556,7 @@ contains
             ! Store normalized halo stencil weights (directly from supermesh facets, with nearest-donor safety net)
             ggiLevels(level)%stencilStart(f) = nTotStencil + 1
             if (nFac > 0 .and. sumFacA > 1.0e-30_realType) then
+                ggiLevels(level)%recvHasFacets(f) = .true.
                 minFCovLocal = min(minFCovLocal, sumFacA / areaR)
                 maxFCovLocal = max(maxFCovLocal, sumFacA / areaR)
                 minCovLocal = min(minCovLocal, sumFacA / areaR)
@@ -535,6 +573,7 @@ contains
                     tmpStWeight(nTotStencil) = fArea(i) / sumFacA
                 end do
             else
+                ggiLevels(level)%recvHasFacets(f) = .false.
                 ! Fallback nearest donor (only for halo interpolation if a degenerate face had 0 facets)
                 nUncoveredLocal = nUncoveredLocal + 1
                 minFCovLocal = min(minFCovLocal, zero)
@@ -614,7 +653,11 @@ contains
                   ggiLevels(level)%facetX(3, max(1_intType, nTotFacets)), &
                   ggiLevels(level)%facetRot(3, 3, max(1_intType, nTotFacets)), &
                   ggiLevels(level)%facetShift(3, max(1_intType, nTotFacets)), &
-                  ggiLevels(level)%facetPeriodic(max(1_intType, nTotFacets)))
+                  ggiLevels(level)%facetPeriodic(max(1_intType, nTotFacets)), &
+                  ggiLevels(level)%facetFlipped(max(1_intType, nTotFacets)), &
+                  ggiLevels(level)%facetRotAngles(3, max(1_intType, nTotFacets)), &
+                  ggiLevels(level)%facetRotCenter(3, max(1_intType, nTotFacets)), &
+                  ggiLevels(level)%facetTransVec(3, max(1_intType, nTotFacets)))
 
         if (nTotStencil > 0) then
             ggiLevels(level)%stencilWeight(1:nTotStencil) = tmpStWeight(1:nTotStencil)
@@ -625,6 +668,10 @@ contains
             ggiLevels(level)%facetRot(:, :, 1:nTotFacets) = tmpFacRot(:, :, 1:nTotFacets)
             ggiLevels(level)%facetShift(:, 1:nTotFacets) = tmpFacShift(:, 1:nTotFacets)
             ggiLevels(level)%facetPeriodic(1:nTotFacets) = tmpFacPer(1:nTotFacets)
+            ggiLevels(level)%facetFlipped(1:nTotFacets) = tmpFacFlip(1:nTotFacets)
+            ggiLevels(level)%facetRotAngles(:, 1:nTotFacets) = tmpFacAng(:, 1:nTotFacets)
+            ggiLevels(level)%facetRotCenter(:, 1:nTotFacets) = tmpFacCen(:, 1:nTotFacets)
+            ggiLevels(level)%facetTransVec(:, 1:nTotFacets) = tmpFacTrn(:, 1:nTotFacets)
         end if
 
         ! 5. Deduplicate all requested global donor faces (from BOTH halo stencils and supermesh facets)
@@ -662,20 +709,23 @@ contains
         allocate (rankCursor(0:nProc - 1))
         rankCursor = ggiLevels(level)%recvDispls
 
-        ! Pack requested donor cell descriptors (10 ints per unique donor: blk, int1(3), int2(3), halo1(3))
+        ! Pack requested donor cell descriptors (14 ints per unique donor:
+        ! blk, int1(3), int2(3), halo1(3), faceID, faceIdx(3))
         totalReqSend = ggiLevels(level)%nRecvSlots
-        allocate (reqSendBuf(max(1_intType, 10 * totalReqSend)))
+        allocate (reqSendBuf(max(1_intType, 14 * totalReqSend)))
         do df = 1, nGlobalFaces
             if (donorToSlot(df) == -1) then
                 rankId = allInt(1, df)
                 rankCursor(rankId) = rankCursor(rankId) + 1
                 slot = rankCursor(rankId)
                 donorToSlot(df) = slot
-                cur = 10 * (slot - 1)
-                reqSendBuf(cur + 1) = allInt(2, df)      ! donor local block
+                cur = 14 * (slot - 1)
+                reqSendBuf(cur + 1) = allInt(2, df)          ! donor local block
                 reqSendBuf(cur + 2:cur + 4) = allInt(6:8, df)    ! int1
                 reqSendBuf(cur + 5:cur + 7) = allInt(9:11, df)   ! int2
                 reqSendBuf(cur + 8:cur + 10) = allInt(12:14, df) ! halo1
+                reqSendBuf(cur + 11) = allInt(4, df)         ! faceID
+                reqSendBuf(cur + 12:cur + 14) = allInt(15:17, df) ! faceIdx
             end if
         end do
 
@@ -700,25 +750,29 @@ contains
         ggiLevels(level)%nSendSlots = sum(ggiLevels(level)%sendCounts)
         totalReqRecv = ggiLevels(level)%nSendSlots
 
-        reqSendCnt = 10 * int(ggiLevels(level)%recvCounts)
-        reqSendDpl = 10 * int(ggiLevels(level)%recvDispls)
-        reqRecvCnt = 10 * int(ggiLevels(level)%sendCounts)
-        reqRecvDpl = 10 * int(ggiLevels(level)%sendDispls)
+        reqSendCnt = 14 * int(ggiLevels(level)%recvCounts)
+        reqSendDpl = 14 * int(ggiLevels(level)%recvDispls)
+        reqRecvCnt = 14 * int(ggiLevels(level)%sendCounts)
+        reqRecvDpl = 14 * int(ggiLevels(level)%sendDispls)
 
-        allocate (reqRecvBuf(max(1_intType, 10 * totalReqRecv)))
+        allocate (reqRecvBuf(max(1_intType, 14 * totalReqRecv)))
         call mpi_alltoallv(reqSendBuf, reqSendCnt, reqSendDpl, adflow_integer, &
                            reqRecvBuf, reqRecvCnt, reqRecvDpl, adflow_integer, ADflow_comm_world, ierr)
 
         allocate (ggiLevels(level)%sendBlock(max(1_intType, totalReqRecv)), &
+                  ggiLevels(level)%sendFaceID(max(1_intType, totalReqRecv)), &
+                  ggiLevels(level)%sendFaceIdx(3, max(1_intType, totalReqRecv)), &
                   ggiLevels(level)%sendInt1(3, max(1_intType, totalReqRecv)), &
                   ggiLevels(level)%sendInt2(3, max(1_intType, totalReqRecv)), &
                   ggiLevels(level)%sendHalo1(3, max(1_intType, totalReqRecv)))
         do u = 1, totalReqRecv
-            cur = 10 * (u - 1)
+            cur = 14 * (u - 1)
             ggiLevels(level)%sendBlock(u) = reqRecvBuf(cur + 1)
             ggiLevels(level)%sendInt1(1:3, u) = reqRecvBuf(cur + 2:cur + 4)
             ggiLevels(level)%sendInt2(1:3, u) = reqRecvBuf(cur + 5:cur + 7)
             ggiLevels(level)%sendHalo1(1:3, u) = reqRecvBuf(cur + 8:cur + 10)
+            ggiLevels(level)%sendFaceID(u) = reqRecvBuf(cur + 11)
+            ggiLevels(level)%sendFaceIdx(1:3, u) = reqRecvBuf(cur + 12:cur + 14)
         end do
 
         ! Diagnostics on rank 0 (including exact global facet area reciprocity check!)
@@ -743,7 +797,8 @@ contains
         deallocate (cnts, dpls, cntsInt, dplsInt, cntsXYZ, dplsXYZ, cnts3, dpls3)
         deallocate (allInt, allXYZ, allSout)
         deallocate (tmpStDonor, tmpStWeight, tmpFacDonor, tmpFacS, tmpFacX, tmpFacRot, tmpFacShift, tmpFacPer)
-        deallocate (fDon, fS, fX, fRot, fShift, fPer, fArea)
+        deallocate (tmpFacFlip, tmpFacAng, tmpFacCen, tmpFacTrn)
+        deallocate (fDon, fS, fX, fRot, fShift, fPer, fArea, fFlip, fAng, fCen, fTrn)
         deallocate (donorToSlot, rankCursor, reqSendBuf, reqRecvBuf, reqSendCnt, reqRecvCnt, reqSendDpl, reqRecvDpl)
 
     contains
@@ -757,6 +812,7 @@ contains
             locInt(6, f) = i1c; locInt(7, f) = j1c; locInt(8, f) = k1c
             locInt(9, f) = i2c; locInt(10, f) = j2c; locInt(11, f) = k2c
             locInt(12, f) = ih1; locInt(13, f) = jh1; locInt(14, f) = kh1
+            locInt(15, f) = fi; locInt(16, f) = fj; locInt(17, f) = fk
             locHalo2(1, f) = ih2; locHalo2(2, f) = jh2; locHalo2(3, f) = kh2
             locFaceIdx(1, f) = fi; locFaceIdx(2, f) = fj; locFaceIdx(3, f) = fk
             locXYZ(:, f) = reshape(qR, (/12/))
@@ -1579,8 +1635,292 @@ contains
         end do
     end function isDeclaredDonor
 
+    subroutine extractFaceQuadAndSout(blk, level, sps, faceID, faceIdx, qOut, sOut)
+        use block, only: flowDoms
+        implicit none
+
+        integer(kind=intType), intent(in) :: blk, level, sps, faceID, faceIdx(3)
+        real(kind=realType), intent(out) :: qOut(3, 4), sOut(3)
+
+        integer(kind=intType) :: fi, fj, fk
+
+        fi = faceIdx(1); fj = faceIdx(2); fk = faceIdx(3)
+        select case (faceID)
+        case (iMin)
+            qOut(:, 1) = flowDoms(blk, level, sps)%x(fi, fj - 1, fk - 1, 1:3)
+            qOut(:, 2) = flowDoms(blk, level, sps)%x(fi, fj,     fk - 1, 1:3)
+            qOut(:, 3) = flowDoms(blk, level, sps)%x(fi, fj,     fk,     1:3)
+            qOut(:, 4) = flowDoms(blk, level, sps)%x(fi, fj - 1, fk,     1:3)
+            sOut = -flowDoms(blk, level, sps)%si(fi, fj, fk, 1:3)
+        case (iMax)
+            qOut(:, 1) = flowDoms(blk, level, sps)%x(fi, fj - 1, fk - 1, 1:3)
+            qOut(:, 2) = flowDoms(blk, level, sps)%x(fi, fj,     fk - 1, 1:3)
+            qOut(:, 3) = flowDoms(blk, level, sps)%x(fi, fj,     fk,     1:3)
+            qOut(:, 4) = flowDoms(blk, level, sps)%x(fi, fj - 1, fk,     1:3)
+            sOut = flowDoms(blk, level, sps)%si(fi, fj, fk, 1:3)
+        case (jMin)
+            qOut(:, 1) = flowDoms(blk, level, sps)%x(fi - 1, fj, fk - 1, 1:3)
+            qOut(:, 2) = flowDoms(blk, level, sps)%x(fi,     fj, fk - 1, 1:3)
+            qOut(:, 3) = flowDoms(blk, level, sps)%x(fi,     fj, fk,     1:3)
+            qOut(:, 4) = flowDoms(blk, level, sps)%x(fi - 1, fj, fk,     1:3)
+            sOut = -flowDoms(blk, level, sps)%sj(fi, fj, fk, 1:3)
+        case (jMax)
+            qOut(:, 1) = flowDoms(blk, level, sps)%x(fi - 1, fj, fk - 1, 1:3)
+            qOut(:, 2) = flowDoms(blk, level, sps)%x(fi,     fj, fk - 1, 1:3)
+            qOut(:, 3) = flowDoms(blk, level, sps)%x(fi,     fj, fk,     1:3)
+            qOut(:, 4) = flowDoms(blk, level, sps)%x(fi - 1, fj, fk,     1:3)
+            sOut = flowDoms(blk, level, sps)%sj(fi, fj, fk, 1:3)
+        case (kMin)
+            qOut(:, 1) = flowDoms(blk, level, sps)%x(fi - 1, fj - 1, fk, 1:3)
+            qOut(:, 2) = flowDoms(blk, level, sps)%x(fi,     fj - 1, fk, 1:3)
+            qOut(:, 3) = flowDoms(blk, level, sps)%x(fi,     fj,     fk, 1:3)
+            qOut(:, 4) = flowDoms(blk, level, sps)%x(fi - 1, fj,     fk, 1:3)
+            sOut = -flowDoms(blk, level, sps)%sk(fi, fj, fk, 1:3)
+        case (kMax)
+            qOut(:, 1) = flowDoms(blk, level, sps)%x(fi - 1, fj - 1, fk, 1:3)
+            qOut(:, 2) = flowDoms(blk, level, sps)%x(fi,     fj - 1, fk, 1:3)
+            qOut(:, 3) = flowDoms(blk, level, sps)%x(fi,     fj,     fk, 1:3)
+            qOut(:, 4) = flowDoms(blk, level, sps)%x(fi - 1, fj,     fk, 1:3)
+            sOut = flowDoms(blk, level, sps)%sk(fi, fj, fk, 1:3)
+        end select
+    end subroutine extractFaceQuadAndSout
+
+    subroutine evalCanonical2DFacetGeom(qR, sR, qD, sD, flipped, facPer, rotAngles, cRot, tVec, &
+                                        facS, facX, areaOv)
+        !
+        ! Smooth, fixed-topology canonical 2D polygon-clipped supermesh facet geometry.
+        ! Used identically by buildGGICommLevel, updateGGIGeometry, and AD (_d/_b).
+        !
+        implicit none
+
+        real(kind=realType), intent(in) :: qR(3, 4), sR(3), qD(3, 4), sD(3)
+        logical, intent(in) :: flipped, facPer
+        real(kind=realType), intent(in) :: rotAngles(3), cRot(3), tVec(3)
+        real(kind=realType), intent(out) :: facS(3), facX(3), areaOv
+
+        integer(kind=intType) :: i
+        real(kind=realType) :: qA(3, 4), qB(3, 4), qBt(3, 4), sA(3), sB(3), sBt(3)
+        real(kind=realType) :: areaA, areaB, nA(3), nBt(3), nAB(3), normN, cA(3), cBt(3)
+        real(kind=realType) :: e1(3), e2(3), cent2D(2), xAB(3), sAB(3)
+        real(kind=realType) :: Rba(3, 3), Rab(3, 3)
+        real(kind=realType) :: angNorm, axHat(3), erA(3), etA(3), rA, zA, nDotEt, cosTh, dz, dr, dth
+        real(kind=realType) :: pA2(2, 4), pB2(2, 4), rel(3), rVec(3), areaMerid
+        logical :: useMerid
+
+        facS = zero; facX = zero; areaOv = zero
+
+        if (.not. flipped) then
+            qA = qR; sA = sR; qB = qD; sB = sD
+        else
+            qA = qD; sA = sD; qB = qR; sB = sR
+        end if
+
+        if (facPer) then
+            call buildInverseRotMatrix(rotAngles, Rba)
+            do i = 1, 4
+                qBt(:, i) = cRot + matmul(Rba, qB(:, i) - cRot - tVec)
+            end do
+            sBt = matmul(Rba, sB)
+        else
+            Rba = zero; Rba(1, 1) = one; Rba(2, 2) = one; Rba(3, 3) = one
+            qBt = qB
+            sBt = sB
+        end if
+
+        areaA = sqrt(sum(sA**2))
+        areaB = sqrt(sum(sBt**2))
+        if (areaA <= 1.0e-30_realType .or. areaB <= 1.0e-30_realType) return
+
+        nA = sA / areaA
+        nBt = sBt / areaB
+        nAB = nA - nBt
+        normN = sqrt(sum(nAB**2))
+        if (normN <= 1.0e-20_realType) return
+        nAB = nAB / normN
+
+        cA = fourth * (qA(:, 1) + qA(:, 2) + qA(:, 3) + qA(:, 4))
+        cBt = fourth * (qBt(:, 1) + qBt(:, 2) + qBt(:, 3) + qBt(:, 4))
+
+        useMerid = .false.
+        if (facPer) then
+            angNorm = sqrt(sum(rotAngles**2))
+            if (angNorm > 1.0e-12_realType) then
+                axHat = rotAngles / angNorm
+                rel = cA - cRot
+                zA = dot_product(rel, axHat)
+                rVec = rel - zA * axHat
+                rA = sqrt(sum(rVec**2))
+                if (rA > 1.0e-10_realType) then
+                    erA = rVec / rA
+                    etA(1) = axHat(2) * erA(3) - axHat(3) * erA(2)
+                    etA(2) = axHat(3) * erA(1) - axHat(1) * erA(3)
+                    etA(3) = axHat(1) * erA(2) - axHat(2) * erA(1)
+                    nDotEt = dot_product(nAB, etA)
+                    cosTh = abs(nDotEt)
+                    if (cosTh > 0.25_realType) useMerid = .true.
+                end if
+            end if
+        end if
+
+        if (useMerid) then
+            do i = 1, 4
+                rel = qA(:, i) - cRot
+                pA2(1, i) = dot_product(rel, axHat)
+                rVec = rel - pA2(1, i) * axHat
+                pA2(2, i) = sqrt(sum(rVec**2))
+
+                rel = qBt(:, i) - cRot
+                pB2(1, i) = dot_product(rel, axHat)
+                rVec = rel - pB2(1, i) * axHat
+                pB2(2, i) = sqrt(sum(rVec**2))
+            end do
+            call quadOverlap2DPoints(pA2, pB2, areaMerid, cent2D)
+            areaOv = areaMerid / cosTh
+            sAB = areaOv * nAB
+            dz = cent2D(1) - zA
+            dr = cent2D(2) - rA
+            dth = -(dz * dot_product(nAB, axHat) + dr * dot_product(nAB, erA)) / &
+                  sign(max(cosTh, 0.25_realType), nDotEt)
+            xAB = cA + dz * axHat + dr * erA + dth * etA + half * dot_product(cBt - cA, nAB) * nAB
+        else
+            call buildTangentBasis(qA, nAB, e1, e2)
+            call quadOverlapAreaAndCentroid2D(qA, qBt, cA, e1, e2, areaOv, cent2D)
+            sAB = areaOv * nAB
+            xAB = cA + cent2D(1) * e1 + cent2D(2) * e2 + half * dot_product(cBt - cA, nAB) * nAB
+        end if
+
+        if (.not. flipped) then
+            facS = sAB
+            facX = xAB
+        else
+            Rab = transpose(Rba)
+            facS = -matmul(Rab, sAB)
+            if (facPer) then
+                facX = cRot + tVec + matmul(Rab, xAB - cRot)
+            else
+                facX = xAB
+            end if
+        end if
+
+    end subroutine evalCanonical2DFacetGeom
+
+    subroutine updateGGIGeometry(level)
+        !
+        ! Smoothly update GGI facetS, facetX, recvFaceCenter, recvResidualS, and
+        ! stencilWeight from current flowDoms%x and si/sj/sk for fixed facet topology.
+        !
+        use communication, only: adflow_comm_world, myID, nProc
+        use ggiCommData, only: ggiLevels, ggiInitialized
+        implicit none
+
+        integer(kind=intType), intent(in) :: level
+
+        integer, parameter :: nGeom = 15
+        integer :: ierr, nReq, p
+        integer, allocatable :: reqs(:), statuses(:, :)
+        integer(kind=intType) :: u, f, m, s, off, slot, i1, i2, j1, nFac
+        real(kind=realType), allocatable :: sendBuf(:), recvBuf(:), areaLoc(:)
+        real(kind=realType) :: qR(3, 4), sR(3), qD(3, 4), sD(3)
+        real(kind=realType) :: facS(3), facX(3), areaOv, sumFacS(3), sumFacA
+
+        if (.not. ggiInitialized) return
+        if (.not. allocated(ggiLevels)) return
+        if (level < 1 .or. level > size(ggiLevels)) return
+        if (.not. ggiLevels(level)%active) return
+
+        allocate (sendBuf(max(1_intType, nGeom * ggiLevels(level)%nSendSlots)), &
+                  recvBuf(max(1_intType, nGeom * ggiLevels(level)%nRecvSlots)), &
+                  reqs(2 * nProc), statuses(MPI_STATUS_SIZE, 2 * nProc))
+
+        ! 1. Pack sender face quad (12 reals) + outward sOut (3 reals)
+        do u = 1, ggiLevels(level)%nSendSlots
+            call extractFaceQuadAndSout(ggiLevels(level)%sendBlock(u), level, 1_intType, &
+                                        ggiLevels(level)%sendFaceID(u), &
+                                        ggiLevels(level)%sendFaceIdx(:, u), qD, sD)
+            off = nGeom * (u - 1)
+            sendBuf(off + 1:off + 12) = reshape(qD, (/12/))
+            sendBuf(off + 13:off + 15) = sD
+        end do
+
+        ! 2. Non-blocking MPI exchange
+        nReq = 0
+        do p = 0, nProc - 1
+            if (p == myID) cycle
+            if (ggiLevels(level)%recvCounts(p) > 0) then
+                nReq = nReq + 1
+                call mpi_irecv(recvBuf(nGeom * ggiLevels(level)%recvDispls(p) + 1), &
+                               int(nGeom * ggiLevels(level)%recvCounts(p)), adflow_real, &
+                               p, 7300 + level, ADflow_comm_world, reqs(nReq), ierr)
+            end if
+        end do
+        do p = 0, nProc - 1
+            if (p == myID) cycle
+            if (ggiLevels(level)%sendCounts(p) > 0) then
+                nReq = nReq + 1
+                call mpi_isend(sendBuf(nGeom * ggiLevels(level)%sendDispls(p) + 1), &
+                               int(nGeom * ggiLevels(level)%sendCounts(p)), adflow_real, &
+                               p, 7300 + level, ADflow_comm_world, reqs(nReq), ierr)
+            end if
+        end do
+        if (ggiLevels(level)%sendCounts(myID) > 0) then
+            i1 = nGeom * ggiLevels(level)%sendDispls(myID)
+            i2 = nGeom * ggiLevels(level)%recvDispls(myID)
+            j1 = nGeom * ggiLevels(level)%sendCounts(myID)
+            recvBuf(i2 + 1:i2 + j1) = sendBuf(i1 + 1:i1 + j1)
+        end if
+        if (nReq > 0) then
+            call mpi_waitall(nReq, reqs(1:nReq), statuses(:, 1:nReq), ierr)
+        end if
+
+        ! 3. Update local receiver face centers, facetS/facetX, recvResidualS, stencilWeight
+        do f = 1, ggiLevels(level)%nRecvFaces
+            call extractFaceQuadAndSout(ggiLevels(level)%recvBlock(f), level, 1_intType, &
+                                        ggiLevels(level)%recvFaceID(f), &
+                                        ggiLevels(level)%recvFaceIdx(:, f), qR, sR)
+            ggiLevels(level)%recvFaceCenter(:, f) = fourth * (qR(:, 1) + qR(:, 2) + qR(:, 3) + qR(:, 4))
+
+            nFac = ggiLevels(level)%facetEnd(f) - ggiLevels(level)%facetStart(f) + 1
+            sumFacS = zero
+            sumFacA = zero
+            if (nFac > 0) then
+                allocate (areaLoc(nFac))
+                do m = ggiLevels(level)%facetStart(f), ggiLevels(level)%facetEnd(f)
+                    slot = ggiLevels(level)%facetRecvSlot(m)
+                    off = nGeom * (slot - 1)
+                    qD = reshape(recvBuf(off + 1:off + 12), (/3, 4/))
+                    sD = recvBuf(off + 13:off + 15)
+
+                    call evalCanonical2DFacetGeom(qR, sR, qD, sD, &
+                                                  ggiLevels(level)%facetFlipped(m), &
+                                                  ggiLevels(level)%facetPeriodic(m), &
+                                                  ggiLevels(level)%facetRotAngles(:, m), &
+                                                  ggiLevels(level)%facetRotCenter(:, m), &
+                                                  ggiLevels(level)%facetTransVec(:, m), &
+                                                  facS, facX, areaOv)
+                    ggiLevels(level)%facetS(:, m) = facS
+                    ggiLevels(level)%facetX(:, m) = facX
+                    sumFacS = sumFacS + facS
+                    sumFacA = sumFacA + areaOv
+                    areaLoc(m - ggiLevels(level)%facetStart(f) + 1) = areaOv
+                end do
+                if (ggiLevels(level)%recvHasFacets(f) .and. sumFacA > 1.0e-30_realType) then
+                    do m = 1, nFac
+                        s = ggiLevels(level)%stencilStart(f) + m - 1
+                        ggiLevels(level)%stencilWeight(s) = areaLoc(m) / sumFacA
+                    end do
+                end if
+                deallocate (areaLoc)
+            end if
+            ggiLevels(level)%recvResidualS(:, f) = sR - sumFacS
+        end do
+
+        deallocate (sendBuf, recvBuf, reqs, statuses)
+
+    end subroutine updateGGIGeometry
+
     subroutine computeCanonical2DFacet(gf, df, allInt, allXYZ, allSout, &
-                                       hasFac, facS, facX, facRot, facShift, facPer, areaOv)
+                                       hasFac, facS, facX, facRot, facShift, facPer, areaOv, &
+                                       facFlip, facAng, facCen, facTrn)
         !
         ! Strictly canonical 2D polygon-clipped supermesh facet between global faces
         ! gf and df. Always orders (a, b) = (min(gf,df), max(gf,df)) and computes
@@ -1592,25 +1932,25 @@ contains
 
         integer(kind=intType), intent(in) :: gf, df, allInt(:, :)
         real(kind=realType), intent(in) :: allXYZ(:, :), allSout(:, :)
-        logical, intent(out) :: hasFac, facPer
+        logical, intent(out) :: hasFac, facPer, facFlip
         real(kind=realType), intent(out) :: facS(3), facX(3), facRot(3, 3), facShift(3), areaOv
+        real(kind=realType), intent(out) :: facAng(3), facCen(3), facTrn(3)
 
         integer(kind=intType) :: ga, gb, i
         logical :: flipped
         type(cgnsNonMatchAbuttingConnType), pointer :: connA
         real(kind=realType) :: qA(3, 4), qB(3, 4), qBt(3, 4), sA(3), sB(3), sBt(3)
+        real(kind=realType) :: qR(3, 4), qD(3, 4), sR(3), sD(3)
         real(kind=realType) :: areaA, areaB, nA(3), nBt(3), nAB(3), normN, cA(3), cBt(3)
-        real(kind=realType) :: e1(3), e2(3), aMin(3), aMax(3), bMin(3), bMax(3), La, Lb, tol
-        real(kind=realType) :: effDistN, cent2D(2), xAB(3), sAB(3)
-        real(kind=realType) :: Rba(3, 3), Rab(3, 3), cRot(3), tVec(3)
-        real(kind=realType) :: angNorm, axHat(3), erA(3), etA(3), rA, zA, cosTh, dz, dr, dth
-        real(kind=realType) :: pA2(2, 4), pB2(2, 4), rel(3), rVec(3), areaMerid
-        logical :: useMerid
+        real(kind=realType) :: aMin(3), aMax(3), bMin(3), bMax(3), La, Lb, tol
+        real(kind=realType) :: effDistN
+        real(kind=realType) :: Rba(3, 3), Rab(3, 3), cRot(3), tVec(3), rotAngles(3)
 
         hasFac = .false.
         facS = zero; facX = zero; facShift = zero; areaOv = zero
         facRot = zero; facRot(1, 1) = one; facRot(2, 2) = one; facRot(3, 3) = one
-        facPer = .false.
+        facPer = .false.; facFlip = .false.
+        facAng = zero; facCen = zero; facTrn = zero
 
         if (.not. (isDeclaredDonor(gf, df, allInt) .and. isDeclaredDonor(df, gf, allInt))) return
 
@@ -1622,6 +1962,7 @@ contains
 
         connA => cgnsDoms(allInt(3, ga))%connNonMatchAbutting(allInt(5, ga))
         facPer = connA%periodic
+        facFlip = flipped
 
         qA = reshape(allXYZ(:, ga), (/3, 4/))
         qB = reshape(allXYZ(:, gb), (/3, 4/))
@@ -1629,7 +1970,8 @@ contains
         sB = allSout(:, gb)
 
         if (facPer) then
-            call buildInverseRotMatrix(connA%rotationAngles, Rba)
+            rotAngles = connA%rotationAngles
+            call buildInverseRotMatrix(rotAngles, Rba)
             cRot = connA%rotationCenter
             tVec = connA%translation
             do i = 1, 4
@@ -1637,11 +1979,13 @@ contains
             end do
             sBt = matmul(Rba, sB)
         else
+            rotAngles = zero
             Rba = zero; Rba(1, 1) = one; Rba(2, 2) = one; Rba(3, 3) = one
             cRot = zero; tVec = zero
             qBt = qB
             sBt = sB
         end if
+        facAng = rotAngles; facCen = cRot; facTrn = tVec
 
         areaA = sqrt(sum(sA**2))
         areaB = sqrt(sum(sBt**2))
@@ -1679,66 +2023,20 @@ contains
                        abs(dot_product(qA(:, 3) - cBt, nAB)), abs(dot_product(qA(:, 4) - cBt, nAB)))
         if (effDistN > tol) return
 
-        ! For rotational-periodic interfaces, clip in exact twist-invariant meridional (z_ax, r)
-        ! coordinates so high-aspect-ratio (4500:1) curved periodic quads never double-project!
-        useMerid = .false.
-        if (facPer) then
-            angNorm = sqrt(sum(connA%rotationAngles**2))
-            if (angNorm > 1.0e-12_realType) then
-                axHat = connA%rotationAngles / angNorm
-                rel = cA - cRot
-                zA = dot_product(rel, axHat)
-                rVec = rel - zA * axHat
-                rA = sqrt(sum(rVec**2))
-                if (rA > 1.0e-10_realType) then
-                    erA = rVec / rA
-                    etA(1) = axHat(2) * erA(3) - axHat(3) * erA(2)
-                    etA(2) = axHat(3) * erA(1) - axHat(1) * erA(3)
-                    etA(3) = axHat(1) * erA(2) - axHat(2) * erA(1)
-                    cosTh = abs(dot_product(nAB, etA))
-                    if (cosTh > 0.25_realType) useMerid = .true.
-                end if
-            end if
+        qR = reshape(allXYZ(:, gf), (/3, 4/))
+        sR = allSout(:, gf)
+        qD = reshape(allXYZ(:, df), (/3, 4/))
+        sD = allSout(:, df)
+
+        call evalCanonical2DFacetGeom(qR, sR, qD, sD, flipped, facPer, rotAngles, cRot, tVec, &
+                                      facS, facX, areaOv)
+        if (areaOv <= 1.0e-12_realType * min(areaA, areaB)) then
+            facS = zero; facX = zero; areaOv = zero
+            return
         end if
 
-        if (useMerid) then
-            do i = 1, 4
-                rel = qA(:, i) - cRot
-                pA2(1, i) = dot_product(rel, axHat)
-                rVec = rel - pA2(1, i) * axHat
-                pA2(2, i) = sqrt(sum(rVec**2))
-
-                rel = qBt(:, i) - cRot
-                pB2(1, i) = dot_product(rel, axHat)
-                rVec = rel - pB2(1, i) * axHat
-                pB2(2, i) = sqrt(sum(rVec**2))
-            end do
-            call quadOverlap2DPoints(pA2, pB2, areaMerid, cent2D)
-            areaOv = areaMerid / cosTh
-            if (areaOv <= 1.0e-12_realType * min(areaA, areaB)) return
-            hasFac = .true.
-            sAB = areaOv * nAB
-            dz = cent2D(1) - zA
-            dr = cent2D(2) - rA
-            dth = -(dz * dot_product(nAB, axHat) + dr * dot_product(nAB, erA)) / &
-                  sign(max(cosTh, 0.25_realType), dot_product(nAB, etA))
-            xAB = cA + dz * axHat + dr * erA + dth * etA + half * dot_product(cBt - cA, nAB) * nAB
-        else
-            ! Canonical tangent basis perpendicular to nAB
-            call buildTangentBasis(qA, nAB, e1, e2)
-
-            ! Exact 2D polygon clipping for overlap area & centroid
-            call quadOverlapAreaAndCentroid2D(qA, qBt, cA, e1, e2, areaOv, cent2D)
-            if (areaOv <= 1.0e-12_realType * min(areaA, areaB)) return
-
-            hasFac = .true.
-            sAB = areaOv * nAB
-            xAB = cA + cent2D(1) * e1 + cent2D(2) * e2 + half * dot_product(cBt - cA, nAB) * nAB
-        end if
-
+        hasFac = .true.
         if (.not. flipped) then
-            facS = sAB
-            facX = xAB
             facRot = Rba
             if (facPer) then
                 facShift = cRot - matmul(Rba, cRot + tVec)
@@ -1747,12 +2045,9 @@ contains
             end if
         else
             Rab = transpose(Rba)
-            facS = -matmul(Rab, sAB)
             if (facPer) then
-                facX = cRot + tVec + matmul(Rab, xAB - cRot)
                 facShift = cRot + tVec - matmul(Rab, cRot)
             else
-                facX = xAB
                 facShift = zero
             end if
             facRot = Rab

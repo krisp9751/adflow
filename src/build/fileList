@@ -133,7 +133,10 @@ fortranFiles=	ADT/adtUtils.F90\
 		solver/solvers.F90\
 		solver/amg.F90\
 		solver/ggiInterface.F90\
+		solver/ggiInterface_ad.F90\
 		solver/turboBC.F90\
+		solver/turboBC_ad.F90\
+		solver/wallFunc_ad.F90\
 		\
 		turbulence/turbMod.F90\
 		turbulence/turbBCRoutines.F90\

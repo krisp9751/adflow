@@ -36,6 +36,7 @@ module turboBCData
         real(kind=realType) :: axis(3) = (/1.0_realType, 0.0_realType, 0.0_realType/)
         real(kind=realType) :: origin(3) = (/0.0_realType, 0.0_realType, 0.0_realType/)
         real(kind=realType) :: pMidSI = 101325.0_realType
+        real(kind=realType) :: pMidSId = 0.0_realType
         real(kind=realType) :: relax = 0.5_realType
         integer(kind=intType) :: nBands = 40
         integer(kind=intType) :: nValid = 0
@@ -106,6 +107,7 @@ contains
         do i = 1, maxRadEqOutflows
             radEqOutflows(i)%active = .false.
             radEqOutflows(i)%initialized = .false.
+            radEqOutflows(i)%pMidSId = 0.0_realType
             radEqOutflows(i)%nValid = 0
             if (allocated(radEqOutflows(i)%rBand)) deallocate (radEqOutflows(i)%rBand)
             if (allocated(radEqOutflows(i)%pBandSI)) deallocate (radEqOutflows(i)%pBandSI)
@@ -130,5 +132,13 @@ contains
         nMixingPlanes = 0
         turboBCUpdateCounter = 0
     end subroutine clearTurboBCs
+
+    subroutine zeroTurboBCSeeds()
+        implicit none
+        integer(kind=intType) :: i
+        do i = 1, maxRadEqOutflows
+            radEqOutflows(i)%pMidSId = 0.0_realType
+        end do
+    end subroutine zeroTurboBCSeeds
 
 end module turboBCData

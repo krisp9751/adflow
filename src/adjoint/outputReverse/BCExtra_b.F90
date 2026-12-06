@@ -28,7 +28,7 @@ contains
     ! ------------------------------------
     !  Euler Wall
     ! ------------------------------------
-    do mm=1,nBocos
+    do mm=nBocos,1,-1
        if (bcType(mm) == eulerWall) then
           call setBCPointers_d(mm, .False.)
           call bcEulerWall_b(mm, secondHalo, correctForK)
@@ -38,7 +38,7 @@ contains
     ! ------------------------------------
     !  Subsonic Inflow Boundary Condition
     ! ------------------------------------
-    do mm=1,nBocos
+    do mm=nBocos,1,-1
        if (bcType(mm) == subsonicInflow) then
           call setBCPointers_d(mm, .False.)
           call bcSubsonicInflow_b(mm, secondHalo, correctForK)
@@ -48,7 +48,7 @@ contains
     ! ------------------------------------
     !  Subsonic Outflow Boundary Condition
     ! ------------------------------------
-    do mm=1,nBocos
+    do mm=nBocos,1,-1
        if (bcType(mm) == subsonicOutflow) then
           call setBCPointers_d(mm, .False.)
           call bcSubsonicOutflow_b(mm, secondHalo, correctForK)
@@ -58,7 +58,7 @@ contains
     ! ------------------------------------
     !  Farfield Boundary Condition
     ! ------------------------------------
-    do mm=1,nBocos
+    do mm=nBocos,1,-1
        if (bcType(mm) == farField) then
           call setBCPointers_d(mm, .False.)
           call bcFarField_b(mm, secondHalo, correctForK)
@@ -68,7 +68,7 @@ contains
     ! ------------------------------------
     !  Isothermal Wall Boundary Condition
     ! ------------------------------------
-    DO mm=1,nviscbocos
+    DO mm=nviscbocos,1,-1
        IF (bctype(mm) .EQ. nswallisothermal) THEN
           CALL setBCPointers_d(mm, .false.)
           CALL BCNSWALLISOTHERMAL_B(mm, secondhalo, correctfork)
@@ -78,7 +78,7 @@ contains
     ! ------------------------------------
     !  Adibatic Wall Boundary Condition
     ! ------------------------------------
-    DO mm=1,nviscbocos
+    DO mm=nviscbocos,1,-1
        IF (bctype(mm) .EQ. nswalladiabatic) THEN
           CALL setBCPointers_d(mm, .false.)
           CALL BCNSWALLADIABATIC_B(mm, secondhalo, correctfork)
@@ -90,7 +90,7 @@ contains
     !  Symmetry Polar Boundary Condition
     ! ------------------------------------
     if (secondHalo) then
-       do mm=1, nBocos
+       do mm=nBocos,1,-1
           if (BCType(mm) == symmPolar) then
              call setBCPointers_d(mm, .True.)
              call bcSymmPolar2ndHalo_b(mm)
@@ -98,7 +98,7 @@ contains
        end do
     end if
 
-    do mm=1, nBocos
+    do mm=nBocos,1,-1
        if (BCType(mm) == symmPolar) then
           call setBCPointers_d(mm, .True.)
           call bcSymmPolar1stHalo_b(mm)
@@ -110,7 +110,7 @@ contains
     !  Symmetry Boundary Condition
     ! ------------------------------------
     if (secondHalo) then
-       DO mm=1,nbocos
+       DO mm=nbocos,1,-1
           IF (bctype(mm) .EQ. symm) THEN
              CALL setBCPointers_d(mm, .false.)
              CALL BCSYMM2ndhalo_b(mm)
@@ -119,7 +119,7 @@ contains
     END if
 
     if (secondHalo) then
-       DO mm=1,nbocos
+       DO mm=nbocos,1,-1
           IF (bctype(mm) .EQ. symm) THEN
              CALL setBCPointers_d(mm, .false.)
              CALL BCSYMM1sthalo_b(mm)

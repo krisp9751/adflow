@@ -1251,4 +1251,42 @@ contains
         adjointPETScVarsAllocated = .True.
     end subroutine createPETScVars
 
+    subroutine getMasterResidual(dwOut, nDOF)
+        ! Evaluate the exact steady master(.false.) residual vector used by
+        ! master_d / master_b / solveAdjoint.
+        use blockPointers, only: nDom, il, jl, kl, dw
+        use flowVarRefState, only: nw
+        use inputTimeSpectral, only: nTimeIntervalsSpectral
+        use iteration, only: currentLevel, groundLevel
+        use utils, only: setPointers
+        use masterRoutines, only: master
+        implicit none
+
+        integer(kind=intType), intent(in) :: nDOF
+        real(kind=realType), dimension(nDOF), intent(out) :: dwOut
+
+        integer(kind=intType) :: nn, sps, i, j, k, l, ii
+
+        currentLevel = 1_intType
+        groundLevel = 1_intType
+        call master(.false.)
+
+        ii = 0
+        do nn = 1, nDom
+            do sps = 1, nTimeIntervalsSpectral
+                call setPointers(nn, 1_intType, sps)
+                do k = 2, kl
+                    do j = 2, jl
+                        do i = 2, il
+                            do l = 1, nw
+                                ii = ii + 1
+                                dwOut(ii) = dw(i, j, k, l)
+                            end do
+                        end do
+                    end do
+                end do
+            end do
+        end do
+    end subroutine getMasterResidual
+
 end module adjointAPI

@@ -599,7 +599,7 @@ bocos:do nn=1,nbocos
 ! inflow or outflow, depends on the local conditions.
         call bcturbfarfield(nn)
 !=============================================================
-      case (slidinginterface, oversetouterbound, domaininterfaceall, &
+      case (b2bmismatch, slidinginterface, oversetouterbound, domaininterfaceall, &
 &     domaininterfacerhouvw, domaininterfacep, domaininterfacerho, &
 &     domaininterfacetotal) 
 ! sliding mesh interface, overset outer boudaries, and

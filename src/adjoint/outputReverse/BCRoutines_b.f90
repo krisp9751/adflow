@@ -1818,7 +1818,7 @@ contains
     real(kind=realtype) :: aa2d, bbd, ccd, ddd, qd, q2d, a2d, m2d, &
 &   scalefactd
     real(kind=realtype) :: ssx, ssy, ssz, nnx, nny, nnz
-    real(kind=realtype) :: nnxd, nnyd, nnzd
+    real(kind=realtype) :: ssxd, ssyd, sszd, nnxd, nnyd, nnzd
     real(kind=realtype) :: rho, velx, vely, velz, ratio, ts, govgm1
     real(kind=realtype) :: ratiod, tsd
     intrinsic mod
@@ -2210,10 +2210,13 @@ contains
           tsd = tsd + tempd1
           ttotd = -(temp1*tempd1)
           a2d = tsd/(gamma2(i, j)*rgas)
- 100      qd = ssz*ww1d(i, j, ivz)
+ 100      sszd = q*ww1d(i, j, ivz)
+          qd = ssz*ww1d(i, j, ivz)
           ww1d(i, j, ivz) = 0.0_8
+          ssyd = q*ww1d(i, j, ivy)
           qd = qd + ssy*ww1d(i, j, ivy)
           ww1d(i, j, ivy) = 0.0_8
+          ssxd = q*ww1d(i, j, ivx)
           qd = qd + ssx*ww1d(i, j, ivx)
           ww1d(i, j, ivx) = 0.0_8
           call popreal8(a2)
@@ -2259,6 +2262,9 @@ contains
           nnxd = ssx*alphad
           nnyd = ssy*alphad
           nnzd = ssz*alphad
+          ssxd = ssxd + nnx*alphad
+          ssyd = ssyd + nny*alphad
+          sszd = sszd + nnz*alphad
           a2 = gamma2(i, j)*pp2(i, j)*r
           tempd1 = gm1*a2totd
           a2d = a2totd
@@ -2304,6 +2310,9 @@ contains
           bcdatad(nn)%norm(i, j, 3) = bcdatad(nn)%norm(i, j, 3) + nnzd
           bcdatad(nn)%norm(i, j, 2) = bcdatad(nn)%norm(i, j, 2) + nnyd
           bcdatad(nn)%norm(i, j, 1) = bcdatad(nn)%norm(i, j, 1) + nnxd
+          bcdatad(nn)%flowzdirinlet(i, j) = bcdatad(nn)%flowzdirinlet(i, j) + sszd
+          bcdatad(nn)%flowydirinlet(i, j) = bcdatad(nn)%flowydirinlet(i, j) + ssyd
+          bcdatad(nn)%flowxdirinlet(i, j) = bcdatad(nn)%flowxdirinlet(i, j) + ssxd
           bcdatad(nn)%htinlet(i, j) = bcdatad(nn)%htinlet(i, j) + htotd
           bcdatad(nn)%ttinlet(i, j) = bcdatad(nn)%ttinlet(i, j) + ttotd
           bcdatad(nn)%ptinlet(i, j) = bcdatad(nn)%ptinlet(i, j) + ptotd

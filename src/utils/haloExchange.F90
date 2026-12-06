@@ -2073,7 +2073,7 @@ contains
 
 #ifndef USE_COMPLEX
     subroutine whalo2_b(level, start, end, commPressure, commGamma, &
-                        commViscous)
+                        commViscous, useSpatial)
         !
         !       whalo2_b exchanges all the 2nd level internal halo's for the
         !       cell centered variables IN REVERSE MODE
@@ -2087,12 +2087,14 @@ contains
         use iteration
         use flowUtils_b, only: computeETotBlock_b
         use utils, only: setPointers_b, getCorrectForK
+        use ggiInterface_ad, only: exchangeGGIHalos_b
         implicit none
         !
         !      Subroutine arguments.
         !
         integer(kind=intType), intent(in) :: level, start, end
         logical, intent(in) :: commPressure, commGamma, commViscous
+        logical, intent(in), optional :: useSpatial
         !
         !      Local variables.
         !
@@ -2135,6 +2137,10 @@ contains
             end do domains
         end if bothPAndE
 
+        ! Exchange non-matching abutting (GGI) 1st and 2nd halo layers in reverse
+        call exchangeGGIHalos_b(level, start, end, commPressure, commVarGamma, &
+                                commLamVis, commEddyVis, 2_intType, useSpatial)
+
         call wOverset_b(level, start, end, commPressure, commVarGamma, &
                         commLamVis, commEddyVis, commPatternOverset, internalOverset)
 
@@ -2164,6 +2170,7 @@ contains
         use iteration
         use flowUtils_d, only: computeETotBlock_d
         use utils, only: setPointers_d, getCorrectForK
+        use ggiInterface_ad, only: exchangeGGIHalos_d
         implicit none
         !
         !      Subroutine arguments.
@@ -2201,6 +2208,10 @@ contains
         ! Exchange the overset cells
         call wOverset_d(level, start, end, commPressure, commVarGamma, &
                         commLamVis, commEddyVis, commPatternOverset, internalOverset)
+
+        ! Exchange non-matching abutting (GGI) 1st and 2nd halo layers in forward
+        call exchangeGGIHalos_d(level, start, end, commPressure, commVarGamma, &
+                                commLamVis, commEddyVis, 2_intType)
 
         ! NOTE: Only the 1to1 halo and wOverset exchange is done. whalosliding,
         ! whalomixing, orphanAverage and PandE corrections

@@ -1,6 +1,13 @@
 module masterRoutines
 #include <petsc/finclude/petscksp.h>
     use petscksp
+    use constants, only: realType
+    implicit none
+
+    type :: tauBufType
+        real(kind=realType), allocatable :: tau(:, :, :)
+    end type tauBufType
+
 contains
     subroutine master(useSpatial, famLists, funcValues, forces, &
                       bcDataNames, bcDataValues, bcDataFamLists)
@@ -15,7 +22,7 @@ contains
         use flowVarRefState, only: nwf, nw
         use blockPointers, only: nDom, il, jl, kl
         use flowVarRefState, only: viscous
-        use inputPhysics, only: turbProd, equationMode, equations, turbModel
+        use inputPhysics, only: turbProd, equationMode, equations, turbModel, wallFunctions
         use inputDiscretization, only: lowSpeedPreconditioner, lumpedDiss, spaceDiscr, useAPproxWallDistance
         use inputTimeSpectral, only: nTimeIntervalsSpectral
         use initializeFlow, only: referenceState
@@ -24,12 +31,17 @@ contains
         use sa, only: saSource, saViscous, saResScale, qq
         use haloExchange, only: exchangeCoor, whalo2
         use wallDistance, only: updateWallDistancesQuickly
-        use solverUtils, only: timeStep_block
+        use solverUtils, only: timeStep_block, gridVelocitiesFineLevel_block, &
+                               slipVelocitiesFineLevel_block, normalVelocities_block, &
+                               utauWF_dw, zeroTurbWallFuncRes_block
+        use ggiInterface, only: setGGIPorosity, addConservativeGGIFluxes, updateGGIGeometry
+        use turboBC_ad, only: updateTurboBCs_steady
         use flowUtils, only: allNodalGradients, computeLamViscosity, computePressureSimple, &
                              computeSpeedOfSoundSquared, adjustInflowAngle
         use fluxes, only: inviscidDissFluxScalarApprox, inviscidDissFluxMatrixApprox, &
                           inviscidUpwindFlux, inviscidDissFluxScalar, inviscidDissFluxMatrix, &
-                          viscousFlux, viscousFluxApprox, inviscidCentralFlux
+                          viscousFlux, viscousFluxApprox, inviscidCentralFlux, &
+                          skipUtauWFInViscousFlux
         use utils, only: setPointers, EChk
         use turbUtils, only: turbAdvection, computeEddyViscosity
         use residuals, only: initRes_block, sourceTerms_block
@@ -57,9 +69,11 @@ contains
         real(kind=realType), intent(out), optional, dimension(:, :, :) :: forces
 
         ! Working Variables
-        integer(kind=intType) :: ierr, nn, sps, fSize, iRegion
+        integer(kind=intType) :: ierr, nn, mm, sps, fSize, iRegion
         real(kind=realType), dimension(nSections) :: time
         real(kind=realType) :: dummyReal
+        logical :: useOldCoor
+        useOldCoor = .False.
 
         if (useSpatial) then
             call adjustInflowAngle()
@@ -97,13 +111,16 @@ contains
             do iRegion = 1, nActuatorRegions
                 actuatorRegions(iRegion)%volLocal = zero
             end do
-        end if
 
-        do sps = 1, nTimeIntervalsSpectral
-            do nn = 1, nDom
-                call setPointers(nn, 1, sps)
-
-                if (useSpatial) then
+            do sps = 1, nTimeIntervalsSpectral
+                time = timeunsteadyrestart
+                if (equationMode == timeSpectral) then
+                    do mm = 1, nSections
+                        time(mm) = time(mm) + (sps - 1) * sections(mm)%timePeriod / real(nTimeIntervalsSpectral, realType)
+                    end do
+                end if
+                do nn = 1, nDom
+                    call setPointers(nn, 1, sps)
 
                     call VecGetArrayF90(xSurfVec(1, sps), xSurf, ierr)
                     call EChk(ierr, __FILE__, __LINE__)
@@ -118,6 +135,10 @@ contains
                     call metric_block
                     call boundaryNormals
 
+                    call gridVelocitiesFineLevel_block(useOldCoor, time, sps, nn)
+                    call normalVelocities_block(sps)
+                    call slipVelocitiesFineLevel_block(useOldCoor, time, sps, nn)
+
                     if (equations == RANSEquations .and. useApproxWallDistance) then
                         call updateWallDistancesQuickly(nn, 1, sps)
                     end if
@@ -125,18 +146,38 @@ contains
                     ! These arrays need to be restored before we can move to the next spectral instance.
                     call VecRestoreArrayF90(xSurfVec(1, sps), xSurf, ierr)
                     call EChk(ierr, __FILE__, __LINE__)
+                end do
+            end do
 
-                end if
+            ! Sum the local actuator zone volumes into the global actuator
+            ! zone volumes.
+            do iRegion = 1, nActuatorRegions
+                call mpi_allreduce(actuatorRegions(iRegion)%volLocal, actuatorRegions(iRegion)%volume, 1, &
+                                   adflow_real, MPI_SUM, adflow_comm_world, ierr)
+                call ECHK(ierr, __FILE__, __LINE__)
+            end do
 
-                ! Compute the pressures/viscositites
+            ! Update moving GGI supermesh geometry smoothly from updated x, si/sj/sk
+            call updateGGIGeometry(1_intType)
+        end if
+
+        ! Stage B: interior thermodynamics & viscosities
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers(nn, 1, sps)
                 call computePressureSimple(.False.)
-
-                ! Compute Laminar/eddy viscosity if required
                 call computeLamViscosity(.False.)
                 call computeEddyViscosity(.False.)
+            end do
+        end do
 
-                ! Make sure to call the turb BC's first incase we need to
-                ! correct for K
+        ! Stage C: pure-functional steady-state turbomachinery BCs (radial inlet / rad-eq / mixing planes)
+        call updateTurboBCs_steady(1_intType)
+
+        ! Stage D: local turbulence & mean-flow BCs
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers(nn, 1, sps)
                 if (equations == RANSequations) then
                     call BCTurbTreatment
                     call applyAllTurbBCthisblock(.True.)
@@ -145,24 +186,13 @@ contains
             end do
         end do
 
-        ! Sum the local actuator zone volumes into the global actuator
-        ! zone volumes.
-        if (useSpatial) then
-            do iRegion = 1, nActuatorRegions
-                call mpi_allreduce(actuatorRegions(iRegion)%volLocal, actuatorRegions(iRegion)%volume, 1, &
-                                   adflow_real, MPI_SUM, adflow_comm_world, ierr)
-                call ECHK(ierr, __FILE__, __LINE__)
-            end do
-        end if
-
         ! Exchange values
         call whalo2(currentLevel, 1_intType, nw, .True., .True., .True.)
 
-        ! Need to re-apply the BCs. The reason is that BC halos behind
-        ! interpolated cells need to be recomputed with their new
-        ! interpolated values from actual compute cells. Only needed for
-        ! overset.
-        if (oversetPresent) then
+        ! Need to re-apply the BCs after whalo2 so BC halos behind overset,
+        ! GGI, and viscous wall-wall/wall-GGI corner cells are consistent with
+        ! updated halo values (eliminates 1-pass vs 2-pass corner halo lag).
+        if (oversetPresent .or. viscous) then
             do sps = 1, nTimeIntervalsSpectral
                 do nn = 1, nDom
                     call setPointers(nn, 1, sps)
@@ -174,6 +204,9 @@ contains
                 end do
             end do
         end if
+
+        ! Zero standard fluxes on B2BMismatch faces so reciprocal supermesh fluxes replace them
+        call setGGIPorosity(1_intType, noFlux)
 
         ! Main loop for the residual
         do sps = 1, nTimeIntervalsSpectral
@@ -231,15 +264,29 @@ contains
                     call computeSpeedOfSoundSquared
                     if (.not. lumpedDiss .or. viscPC) then
                         call allNodalGradients
+                        skipUtauWFInViscousFlux = .true.
                         call viscousFlux
+                        skipUtauWFInViscousFlux = .false.
                     else
                         call viscousFluxApprox
                     end if
                 end if
                 call sumDwAndFw
-                ! if (lowSpeedPreconditioner) then
-                !    call applyLowSpeedPreconditioner
-                ! end if
+                if (wallFunctions .and. viscous .and. (.not. lumpedDiss .or. viscPC)) then
+                    call utauWF_dw(one)
+                end if
+                if (wallFunctions .and. equations == RANSEquations) then
+                    call zeroTurbWallFuncRes_block
+                end if
+            end do
+        end do
+
+        call setGGIPorosity(1_intType, normalFlux)
+        call addConservativeGGIFluxes(1_intType, lumpedDiss, lumpedDiss .and. (.not. viscPC), one)
+
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers(nn, 1, sps)
                 call resScale
             end do
         end do
@@ -271,7 +318,7 @@ contains
         use flowVarRefState, only: nw, nwf
         use blockPointers, only: nDom, il, jl, kl, wd, xd, dw, dwd, nBocos, nViscBocos
         use flowVarRefState, only: viscous, timerefd
-        use inputPhysics, only: turbProd, equationMode, equations, turbModel, wallDistanceNeeded
+        use inputPhysics, only: turbProd, equationMode, equations, turbModel, wallDistanceNeeded, wallFunctions
         use inputDiscretization, only: lowSpeedPreconditioner, lumpedDiss, spaceDiscr, useAPproxWallDistance
         use inputTimeSpectral, only: nTimeIntervalsSpectral
         use section, only: sections, nSections
@@ -302,6 +349,10 @@ contains
         use oversetCommUtilities, only: updateOversetConnectivity_d
         use actuatorRegionData, only: nActuatorRegions, actuatorRegionsd
         use actuatorregion_d, only: computeactuatorregionvolume_d
+        use ggiInterface, only: setGGIPorosity
+        use ggiInterface_ad, only: updateGGIGeometry_d, addConservativeGGIFluxes_d
+        use turboBC_ad, only: updateTurboBCs_d
+        use wallFunc_ad, only: utauWF_dw_d, zeroTurbWallFuncRes_block_d
 #include <petsc/finclude/petsc.h>
         use petsc
         implicit none
@@ -460,19 +511,6 @@ contains
                     call updateWallDistancesQuickly_d(nn, 1, sps)
                 end if
 
-                call computePressureSimple_d(.False.)
-                call computeLamViscosity_d(.False.)
-                call computeEddyViscosity_d(.False.)
-
-                ! Make sure to call the turb BC's first incase we need to
-                ! correct for K
-                if (equations == RANSequations) then
-                    call BCTurbTreatment_d
-                    call applyAllTurbBCthisblock_d(.True.)
-                end if
-
-                call applyAllBC_block_d(.True.)
-
                 ! These arrays need to be restored before we can move to the next spectral instance.
                 call VecRestoreArrayF90(xSurfVec(1, sps), xSurf, ierr)
                 call EChk(ierr, __FILE__, __LINE__)
@@ -491,17 +529,48 @@ contains
             call ECHK(ierr, __FILE__, __LINE__)
         end do
 
+        ! Propagate moving-mesh GGI geometry derivatives
+        call updateGGIGeometry_d(1_intType)
+
+        ! Stage B: interior thermodynamics & viscosities
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers_d(nn, 1, sps)
+                call computePressureSimple_d(.False.)
+                call computeLamViscosity_d(.False.)
+                call computeEddyViscosity_d(.False.)
+            end do
+        end do
+
+        ! Stage C: turbomachinery BC forward AD (radial inlet / rad-eq / mixing planes)
+        call updateTurboBCs_d(1_intType)
+
+        ! Stage D: local turbulence & mean-flow BCs
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers_d(nn, 1, sps)
+                ISIZE1OFDrfbcdata = nBocos
+                ISIZE1OFDrfviscsubface = nViscBocos
+                if (equations == RANSequations) then
+                    call BCTurbTreatment_d
+                    call applyAllTurbBCthisblock_d(.True.)
+                end if
+                call applyAllBC_block_d(.True.)
+            end do
+        end do
+
         ! Just exchange the derivative values.
         call whalo2_d(1, 1, nw, .True., .True., .True.)
 
-        ! Need to re-apply the BCs. The reason is that BC halos behind
-        ! interpolated cells need to be recomputed with their new
-        ! interpolated values from actual compute cells. Only needed for
-        ! overset.
-        if (oversetPresent) then
+        ! Need to re-apply the BCs after whalo2_d so BC halos behind overset,
+        ! GGI, and viscous wall-wall/wall-GGI corner cells are differentiated
+        ! consistently with master().
+        if (oversetPresent .or. viscous) then
             do sps = 1, nTimeIntervalsSpectral
                 do nn = 1, nDom
                     call setPointers_d(nn, 1, sps)
+                    ISIZE1OFDrfbcdata = nBocos
+                    ISIZE1OFDrfviscsubface = nViscBocos
                     if (equations == RANSequations) then
                         call BCTurbTreatment_d
                         call applyAllTurbBCthisblock_d(.True.)
@@ -510,6 +579,8 @@ contains
                 end do
             end do
         end if
+
+        call setGGIPorosity(1_intType, noFlux)
 
         do sps = 1, nTimeIntervalsSpectral
             do nn = 1, nDom
@@ -574,10 +645,22 @@ contains
                     end if
                 end if
 
-                ! if (lowSpeedPreconditioner) then
-                !    call applyLowSpeedPreconditioner_d
-                ! end if
                 call sumDwAndFw_d
+                if (wallFunctions .and. viscous .and. (.not. lumpedDiss .or. viscPC)) then
+                    call utauWF_dw_d(one)
+                end if
+                if (wallFunctions .and. equations == RANSEquations) then
+                    call zeroTurbWallFuncRes_block_d
+                end if
+            end do
+        end do
+
+        call setGGIPorosity(1_intType, normalFlux)
+        call addConservativeGGIFluxes_d(1_intType, lumpedDiss, lumpedDiss .and. (.not. viscPC), one)
+
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers_d(nn, 1, sps)
                 call resscale_d
             end do
         end do
@@ -629,11 +712,11 @@ contains
         use communication, only: adflow_comm_world, myid
         use iteration, only: currentLevel
         use inputAdjoint, only: viscPC
-        use fluxes, only: viscousFlux
+        use fluxes, only: viscousFlux, skipUtauWFInViscousFlux
         use flowVarRefState, only: nw, nwf, viscous, pInfDimd, rhoInfDimd, TinfDimd
-        use blockPointers, only: nDom, il, jl, kl, wd, xd, dw, dwd
+        use blockPointers, only: nDom, il, jl, kl, wd, xd, dw, dwd, nViscBocos, viscSubface
         use inputPhysics, only: pointRefd, alphad, betad, equations, machCoefd, &
-                                machd, machGridd, rgasdimd, equationMode, turbModel, wallDistanceNeeded
+                                machd, machGridd, rgasdimd, equationMode, turbModel, wallDistanceNeeded, wallFunctions
         use inputDiscretization, only: lowSpeedPreconditioner, lumpedDiss, spaceDiscr, useAPproxWallDistance
         use inputTimeSpectral, only: nTimeIntervalsSpectral
         use inputAdjoint, only: frozenTurbulence
@@ -667,6 +750,12 @@ contains
         use actuatorregion_b, only: computeactuatorregionvolume_b
         use monitor, only: timeUnsteadyRestart
         use section, only: sections, nSections ! used in time-declaration
+        use ggiCommData, only: allocGGIDeriv, zeroGGIDeriv
+        use ggiInterface, only: setGGIPorosity
+        use ggiInterface_ad, only: addConservativeGGIFluxes_b, updateGGIGeometry_b
+        use turboBCData, only: zeroTurboBCSeeds
+        use turboBC_ad, only: updateTurboBCs_b
+        use wallFunc_ad, only: utauWF_dw_b, zeroTurbWallFuncRes_block_b
 
 #include <petsc/finclude/petsc.h>
         use petsc
@@ -693,7 +782,13 @@ contains
         logical :: resetToRans
         real(kind=realType), dimension(nSections) :: time
         logical :: useOldCoor ! for solverutils_b() functions
+        type(tauBufType), allocatable :: tauSave(:)
         useOldCoor = .FALSE.
+
+        ! Ensure GGI & TurboBC derivative buffers are ready and zeroed
+        call allocGGIDeriv(1_intType)
+        call zeroGGIDeriv(1_intType)
+        call zeroTurboBCSeeds()
 
         ! extraLocalBar accumulates the seeds onto the extra variables
         allocate (extraLocalBar(size(extrabar)))
@@ -737,13 +832,45 @@ contains
             call getSolution_b(famLists, funcValues, funcValuesd)
         end if
 
+        ! Reverse resScale first (was called after addConservativeGGIFluxes in forward)
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers_b(nn, 1, sps)
+                call resScale_b
+            end do
+        end do
+
+        ! Reverse conservative GGI supermesh fluxes
+        call addConservativeGGIFluxes_b(1_intType, .false., .false., one, .true.)
+
+        ! Zero standard fluxes on B2BMismatch faces during reverse interior flux sweep
+        call setGGIPorosity(1_intType, noFlux)
+
         spsLoop1: do sps = 1, nTimeIntervalsSpectral
 
             domainLoop1: do nn = 1, nDom
                 call setPointers_b(nn, 1, sps)
 
-                ! Now we start running back through the main residual code:
-                call resScale_b
+                if (wallFunctions .and. viscous .and. nViscBocos > 0) then
+                    allocate (tauSave(nViscBocos))
+                    do mm = 1, nViscBocos
+                        allocate (tauSave(mm)%tau(lbound(viscSubface(mm)%tau, 1):ubound(viscSubface(mm)%tau, 1), &
+                                                  lbound(viscSubface(mm)%tau, 2):ubound(viscSubface(mm)%tau, 2), 6))
+                        tauSave(mm)%tau = viscSubface(mm)%tau
+                    end do
+                    skipUtauWFInViscousFlux = .true.
+                    call viscousFlux
+                    skipUtauWFInViscousFlux = .false.
+                end if
+
+                if (wallFunctions .and. equations == RANSEquations) then
+                    call zeroTurbWallFuncRes_block_b(.true.)
+                end if
+
+                if (wallFunctions .and. viscous) then
+                    call utauWF_dw_b(one, .true.)
+                end if
+
                 call sumDwAndFw_b
 
                 ! if (lowSpeedPreconditioner) then
@@ -763,7 +890,17 @@ contains
                 ! derivative. We have a special routine to fix that.
                 if (viscous) then
                     call fixAllNodalGradientsFromAD()
+                    skipUtauWFInViscousFlux = .true.
                     call viscousFlux
+                    skipUtauWFInViscousFlux = .false.
+                end if
+
+                if (wallFunctions .and. viscous .and. nViscBocos > 0) then
+                    do mm = 1, nViscBocos
+                        viscSubface(mm)%tau = tauSave(mm)%tau
+                        deallocate (tauSave(mm)%tau)
+                    end do
+                    deallocate (tauSave)
                 end if
 
                 select case (spaceDiscr)
@@ -805,6 +942,8 @@ contains
             end do domainLoop1
         end do spsLoop1
 
+        call setGGIPorosity(1_intType, normalFlux)
+
         ! All reduce the global AZ volume seeds and store them in the
         ! local AZ volume seeds.
         ! This is the inverse of the all reduce that is done in forward
@@ -815,11 +954,8 @@ contains
             call ECHK(ierr, __FILE__, __LINE__)
         end do
 
-        ! Need to re-apply the BCs. The reason is that BC halos behind
-        ! interpolated cells need to be recomputed with their new
-        ! interpolated values from actual compute cells. Only needed for
-        ! overset.
-        if (oversetPresent) then
+        ! Reverse of post-whalo2 BC re-application (overset / GGI / viscous corners)
+        if (oversetPresent .or. viscous) then
             do sps = 1, nTimeIntervalsSpectral
                 do nn = 1, nDom
                     call setPointers_b(nn, 1, sps)
@@ -835,7 +971,36 @@ contains
         end if
 
         ! Exchange the adjoint values.
-        call whalo2_b(currentLevel, 1_intType, nw, .True., .True., .True.)
+        call whalo2_b(currentLevel, 1_intType, nw, .True., .True., .True., .true.)
+
+        ! Stage D_b: local BCs reverse
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers_b(nn, 1, sps)
+                call applyAllBC_block_b(.True.)
+                call applyAllBC_block(.true.)
+                if (equations == RANSequations) then
+                    call applyAllTurbBCThisBlock_b(.True.)
+                    call bcTurbTreatment_b
+                end if
+            end do
+        end do
+
+        ! Stage C_b: turbomachinery BC reverse (radial inlet / rad-eq / mixing planes)
+        call updateTurboBCs_b(1_intType, .true.)
+
+        ! Stage B_b: interior thermodynamics reverse
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers_b(nn, 1, sps)
+                call computeEddyViscosity_b(.false.)
+                call computeLamViscosity_b(.false.)
+                call computePressureSimple_b(.false.)
+            end do
+        end do
+
+        ! Stage A_b: moving-mesh GGI geometry reverse -> metric/volume/grid-vel reverse
+        call updateGGIGeometry_b(1_intType)
 
         spsLoop2: do sps = 1, nTimeIntervalsSpectral
 
@@ -854,23 +1019,6 @@ contains
 
             domainLoop2: do nn = 1, nDom
                 call setPointers_b(nn, 1, sps)
-                call applyAllBC_block_b(.True.)
-
-                ! Run the forward application of the BCs. The reason is that
-                ! the reverse application of the BCs can result in
-                ! inconsisent values in the halos. This has only been
-                ! observed to caluse problems with hot subsonic flow in an
-                ! engine core. This is the same reason we need the applyBCs
-                ! after the _b version above.
-                call applyAllBC_block(.true.)
-
-                if (equations == RANSequations) then
-                    call applyAllTurbBCThisBlock_b(.True.)
-                    call bcTurbTreatment_b
-                end if
-                call computeEddyViscosity_b(.false.)
-                call computeLamViscosity_b(.false.)
-                call computePressureSimple_b(.false.)
 
                 if (equations == RANSEquations .and. useApproxWallDistance) then
                     call updateWallDistancesQuickly_b(nn, 1, sps)
@@ -900,11 +1048,11 @@ contains
             end do domainLoop2
 
             ! Restore the petsc pointers.
-            call VecGetArrayF90(xSurfVec(1, sps), xSurf, ierr)
+            call VecRestoreArrayF90(xSurfVec(1, sps), xSurf, ierr)
             call EChk(ierr, __FILE__, __LINE__)
 
             ! And it's derivative
-            call VecGetArrayF90(xSurfVecd(sps), xSurfd, ierr)
+            call VecRestoreArrayF90(xSurfVecd(sps), xSurfd, ierr)
             call EChk(ierr, __FILE__, __LINE__)
 
             ! Now accumulate the xsurfd accumulation by using the wall scatter
@@ -1039,8 +1187,8 @@ contains
         use constants
         use iteration, only: currentLevel
         use flowVarRefState, only: nw, viscous
-        use blockPointers, only: nDom, il, jl, kl, wd, dwd, iblank
-        use inputPhysics, only: equationMode, turbModel, equations
+        use blockPointers, only: nDom, il, jl, kl, wd, dwd, iblank, nViscBocos, viscSubface
+        use inputPhysics, only: equationMode, turbModel, equations, wallFunctions
         use inputDiscretization, only: lowSpeedPreconditioner, spaceDiscr
         use inputTimeSpectral, only: nTimeIntervalsSpectral
         use utils, only: setPointers_d
@@ -1056,7 +1204,9 @@ contains
         use sa_fast_b, only: saresscale_fast_b, saviscous_fast_b, &
                              sasource_fast_b, qq
         use turbutils_fast_b, only: turbAdvection_fast_b
-        use fluxes_fast_b, only: inviscidUpwindFlux_fast_b, inviscidDissFluxScalar_fast_b, &
+        use fluxes, only: viscousFlux, skipUtauWFInViscousFlux
+        use fluxes_b, only: viscousFlux_b, inviscidUpwindFlux_b
+        use fluxes_fast_b, only: inviscidDissFluxScalar_fast_b, &
                                  inviscidDissFluxMatrix_fast_b, viscousFlux_fast_b, inviscidCentralFlux_fast_b
         use solverutils_fast_b, only: timeStep_block_fast_b
         use flowutils_fast_b, only: allnodalgradients_fast_b
@@ -1064,6 +1214,10 @@ contains
         use oversetData, only: oversetPresent
         use bcroutines, only: applyallbc_block
         use actuatorRegionData, only: nActuatorRegions
+        use ggiInterface, only: setGGIPorosity
+        use ggiInterface_ad, only: addConservativeGGIFluxes_b
+        use turboBC_ad, only: updateTurboBCs_b
+        use wallFunc_ad, only: utauWF_dw_b, zeroTurbWallFuncRes_block_b
         implicit none
 
         ! Input variables:
@@ -1076,6 +1230,7 @@ contains
         ! Working Variables
         integer(kind=intType) :: ierr, nn, sps, mm, i, j, k, l, fSize, ii, jj, level, iRegion
         real(kind=realType) :: dummyReal
+        type(tauBufType), allocatable :: tauSave(:)
 
         ! Set the residual seeds.
         ii = 0
@@ -1099,12 +1254,48 @@ contains
         !  reverse the order of calls from master
         ! ============================================
 
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
+                call setPointers_d(nn, 1, sps)
+                call resScale_b
+            end do
+        end do
+
+        call addConservativeGGIFluxes_b(1_intType, .false., .false., one, .false.)
+        call setGGIPorosity(1_intType, noFlux)
+
         spsLoop1: do sps = 1, nTimeIntervalsSpectral
             domainLoop1: do nn = 1, nDom
                 call setPointers_d(nn, 1, sps)
 
-                ! Now we start running back through the main residual code:
-                call resScale_b
+                if (wallFunctions .and. viscous .and. nViscBocos > 0) then
+                    allocate (tauSave(nViscBocos))
+                    do mm = 1, nViscBocos
+                        allocate (tauSave(mm)%tau(lbound(viscSubface(mm)%tau, 1):ubound(viscSubface(mm)%tau, 1), &
+                                                  lbound(viscSubface(mm)%tau, 2):ubound(viscSubface(mm)%tau, 2), 6))
+                        tauSave(mm)%tau = viscSubface(mm)%tau
+                    end do
+                    skipUtauWFInViscousFlux = .true.
+                    call viscousFlux
+                    skipUtauWFInViscousFlux = .false.
+                end if
+
+                if (wallFunctions .and. equations == RANSEquations) then
+                    call zeroTurbWallFuncRes_block_b(.false.)
+                end if
+
+                if (wallFunctions .and. viscous) then
+                    call utauWF_dw_b(one, .false.)
+                end if
+
+                if (wallFunctions .and. viscous .and. nViscBocos > 0) then
+                    do mm = 1, nViscBocos
+                        viscSubface(mm)%tau = tauSave(mm)%tau
+                        deallocate (tauSave(mm)%tau)
+                    end do
+                    deallocate (tauSave)
+                end if
+
                 call sumDwAndFw_b
 
                 ! if (lowSpeedPreconditioner) then
@@ -1114,7 +1305,11 @@ contains
                 ! Note that master_b does not include the approximation codes
                 ! as those are never needed in reverse.
                 if (viscous) then
-                    call viscousFlux_fast_b
+                    if (wallFunctions) then
+                        call viscousFlux_b
+                    else
+                        call viscousFlux_fast_b
+                    end if
                     call allNodalGradients_fast_b
                     call computeSpeedOfSoundSquared_b
                 end if
@@ -1125,7 +1320,7 @@ contains
                 case (dissMatrix)
                     call inviscidDissFluxMatrix_fast_b
                 case (upwind)
-                    call inviscidUpwindFlux_fast_b(.True.)
+                    call inviscidUpwindFlux_b(.True.)
                 end select
 
                 call inviscidCentralFlux_fast_b
@@ -1153,11 +1348,10 @@ contains
             end do domainLoop1
         end do spsLoop1
 
-        ! Need to re-apply the BCs. The reason is that BC halos behind
-        ! interpolated cells need to be recomputed with their new
-        ! interpolated values from actual compute cells. Only needed for
-        ! overset.
-        if (oversetPresent) then
+        call setGGIPorosity(1_intType, normalFlux)
+
+        ! Reverse of post-whalo2 BC re-application (overset / GGI / viscous corners)
+        if (oversetPresent .or. viscous) then
             do sps = 1, nTimeIntervalsSpectral
                 do nn = 1, nDom
                     call setPointers_d(nn, 1, sps)
@@ -1173,24 +1367,29 @@ contains
         end if
 
         ! Exchange the adjoint values.
-        call whalo2_b(currentLevel, 1_intType, nw, .True., .True., .True.)
+        call whalo2_b(currentLevel, 1_intType, nw, .True., .True., .True., .false.)
 
-        spsLoop2: do sps = 1, nTimeIntervalsSpectral
-            domainLoop2: do nn = 1, nDom
+        do sps = 1, nTimeIntervalsSpectral
+            do nn = 1, nDom
                 call setPointers_d(nn, 1, sps)
-
                 call applyAllBC_block_b(.True.)
                 call applyAllBC_block(.true.)
-
                 if (equations == RANSequations) then
                     call applyAllTurbBCThisBlock_b(.True.)
                     call bcTurbTreatment_b
                 end if
+            end do
+        end do
 
+        ! Reverse turbomachinery BCs (state-only)
+        call updateTurboBCs_b(1_intType, .false.)
+
+        spsLoop2: do sps = 1, nTimeIntervalsSpectral
+            domainLoop2: do nn = 1, nDom
+                call setPointers_d(nn, 1, sps)
                 call computeEddyViscosity_b(.false.)
                 call computeLamViscosity_b(.false.)
                 call computePressureSimple_b(.false.)
-
             end do domainLoop2
         end do spsLoop2
 
@@ -1222,7 +1421,7 @@ contains
         use inputAdjoint, only: viscPC
         use blockPointers, only: nDom, wd, xd, dw, il, jl, kl
         use flowVarRefState, only: viscous
-        use inputPhysics, only: equations, turbModel
+        use inputPhysics, only: equations, turbModel, wallFunctions
         use inputDiscretization, only: lowSpeedPreconditioner, lumpedDiss, spaceDiscr
         use utils, only: setPointers, EChk
         use residuals, only: sourceTerms_block
@@ -1233,6 +1432,7 @@ contains
         use blockette, only: blocketteResCore, blockResCore
         use flowUtils, only: computeLamViscosity, computePressureSimple
         use actuatorRegionData, only: nActuatorRegions
+        use solverUtils, only: utauWF_dw, zeroTurbWallFuncRes_block
         implicit none
 
         ! Input Arguments:
@@ -1280,6 +1480,12 @@ contains
         do iRegion = 1, nActuatorRegions
             call sourceTerms_block(nn, .True., iRegion, pLocal)
         end do
+        if (wallFunctions .and. flowRes .and. viscous .and. (.not. viscApprox)) then
+            call utauWF_dw(one)
+        end if
+        if (wallFunctions .and. equations == RANSEquations .and. turbRes) then
+            call zeroTurbWallFuncRes_block
+        end if
         call resscale
 
     end subroutine block_res_state
@@ -1293,7 +1499,7 @@ contains
         use inputAdjoint, only: viscPC
         use blockPointers, only: nDom, wd, xd, dw, dwd
         use flowVarRefState, only: viscous
-        use inputPhysics, only: equations, turbModel
+        use inputPhysics, only: equations, turbModel, wallFunctions
         use inputDiscretization, only: lowSpeedPreconditioner, lumpedDiss, spaceDiscr
         use inputTimeSpectral, only: nTimeIntervalsSpectral
         use utils, only: setPointers_d, EChk
@@ -1309,6 +1515,7 @@ contains
         use adjointextra_d, only: resscale_D, sumdwandfw_d
         use residuals_d, only: sourceterms_block_d
         use actuatorRegionData, only: nActuatorRegions
+        use wallFunc_ad, only: utauWF_dw_d, zeroTurbWallFuncRes_block_d
         implicit none
 
         ! Input Arguments:
@@ -1391,6 +1598,12 @@ contains
         !    call applyLowSpeedPreconditioner_d
         ! end if
         call sumDwAndFw_d
+        if (wallFunctions .and. viscous .and. (.not. lumpedDiss .or. viscPC)) then
+            call utauWF_dw_d(one)
+        end if
+        if (wallFunctions .and. equations == RANSEquations) then
+            call zeroTurbWallFuncRes_block_d
+        end if
         call resscale_d
     end subroutine block_res_state_d
 #endif

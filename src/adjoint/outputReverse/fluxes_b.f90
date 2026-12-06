@@ -8410,12 +8410,10 @@ contains
       abs0 = -rfilv
     end if
     if (abs0 .lt. thresholdreal) then
-      if (associated(revd)) revd = 0.0_8
       if (associated(aad)) aad = 0.0_8
       if (associated(wxd)) wxd = 0.0_8
       if (associated(wyd)) wyd = 0.0_8
       if (associated(wzd)) wzd = 0.0_8
-      if (associated(rlvd)) rlvd = 0.0_8
       if (associated(qxd)) qxd = 0.0_8
       if (associated(qyd)) qyd = 0.0_8
       if (associated(qzd)) qzd = 0.0_8
@@ -8438,12 +8436,10 @@ contains
       else
         call pushcontrol1b(0)
       end if
-      if (associated(revd)) revd = 0.0_8
       if (associated(aad)) aad = 0.0_8
       if (associated(wxd)) wxd = 0.0_8
       if (associated(wyd)) wyd = 0.0_8
       if (associated(wzd)) wzd = 0.0_8
-      if (associated(rlvd)) rlvd = 0.0_8
       if (associated(qxd)) qxd = 0.0_8
       if (associated(qyd)) qyd = 0.0_8
       if (associated(qzd)) qzd = 0.0_8
@@ -8455,12 +8451,10 @@ contains
       if (associated(vzd)) vzd = 0.0_8
       mued = 0.0_8
       mue = zero
-      if (associated(revd)) revd = 0.0_8
       if (associated(aad)) aad = 0.0_8
       if (associated(wxd)) wxd = 0.0_8
       if (associated(wyd)) wyd = 0.0_8
       if (associated(wzd)) wzd = 0.0_8
-      if (associated(rlvd)) rlvd = 0.0_8
       if (associated(qxd)) qxd = 0.0_8
       if (associated(qyd)) qyd = 0.0_8
       if (associated(qzd)) qzd = 0.0_8

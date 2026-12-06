@@ -1,5 +1,9 @@
 module fluxes
 
+#ifndef USE_TAPENADE
+    logical :: skipUtauWFInViscousFlux = .false.
+#endif
+
 contains
     subroutine inviscidCentralFlux
         !
@@ -3480,7 +3484,7 @@ contains
         ! Possibly correct the wall shear stress.
         ! Wall function is not ADed
 #ifndef USE_TAPENADE
-        call utauWF(rFilv)
+        if (.not. skipUtauWFInViscousFlux) call utauWF(rFilv)
 #endif
     end subroutine viscousFlux
 

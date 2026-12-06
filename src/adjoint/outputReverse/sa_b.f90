@@ -90,7 +90,7 @@ contains
     if (turbprod .eq. katolaunder) then
       stop
     else
-      if (associated(d2walld)) d2walld = 0.0_8
+      ! Preserve pre-accumulated d2walld (e.g. from wall-function AD)
       omegaxd = 0.0_8
       omegayd = 0.0_8
       omegazd = 0.0_8

@@ -911,6 +911,10 @@ python module libadflow
                 integer(kind=inttype) intent(in) :: statesize
             end subroutine computematrixfreeproductbwdfast
 #endif
+            subroutine getmasterresidual(dwout, ndof)
+                real(kind=realtype) dimension(ndof),intent(out),depend(ndof) :: dwout
+                integer(kind=inttype) intent(in) :: ndof
+            end subroutine getmasterresidual
        end module adjointapi
        module adjointdebug
 
@@ -1527,6 +1531,28 @@ python module libadflow
             real(kind=realtype) intent(out) :: mdotfull
           end subroutine extractplanespanwise
         end module turbobc
+
+        module turbobc_ad
+          subroutine updateturbobcs_steady(level)
+            integer(kind=inttype) intent(in) :: level
+          end subroutine updateturbobcs_steady
+#ifndef USE_COMPLEX
+          subroutine setradeqoutflowpmidseed(idx,pmiddot)
+            integer(kind=inttype) intent(in) :: idx
+            real(kind=realtype) intent(in) :: pmiddot
+          end subroutine setradeqoutflowpmidseed
+          subroutine getradeqoutflowpmidsens(idx,pmidbar)
+            integer(kind=inttype) intent(in) :: idx
+            real(kind=realtype) intent(out) :: pmidbar
+          end subroutine getradeqoutflowpmidsens
+#endif
+        end module turbobc_ad
+
+        module ggiinterface
+          subroutine updateggigeometry(level)
+            integer(kind=inttype) intent(in) :: level
+          end subroutine updateggigeometry
+        end module ggiinterface
 
 ! ================ bare subroutines =============
 

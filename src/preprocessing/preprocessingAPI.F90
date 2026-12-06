@@ -4007,6 +4007,7 @@ contains
         use iteration
         use inputphysics
         use inputIteration
+        use ggiInterface, only: updateGGIGeometry
         implicit none
         !
         !      Local variables.
@@ -4026,6 +4027,8 @@ contains
             if (printWarnings) then
                 call checkSymmetry(nn)
             end if
+
+            call updateGGIGeometry(nn)
         end do
 
     end subroutine updateMetricsAllLevels

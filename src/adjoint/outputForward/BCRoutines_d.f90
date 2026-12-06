@@ -1456,7 +1456,7 @@ contains
     real(kind=realtype) :: aa2d, bbd, ccd, ddd, qd, q2d, a2d, m2d, &
 &   scalefactd
     real(kind=realtype) :: ssx, ssy, ssz, nnx, nny, nnz
-    real(kind=realtype) :: nnxd, nnyd, nnzd
+    real(kind=realtype) :: ssxd, ssyd, sszd, nnxd, nnyd, nnzd
     real(kind=realtype) :: rho, velx, vely, velz, ratio, ts, govgm1
     real(kind=realtype) :: ratiod, tsd
     intrinsic mod
@@ -1490,8 +1490,11 @@ contains
         ttot = bcdata(nn)%ttinlet(i, j)
         htotd = bcdatad(nn)%htinlet(i, j)
         htot = bcdata(nn)%htinlet(i, j)
+        ssxd = bcdatad(nn)%flowxdirinlet(i, j)
         ssx = bcdata(nn)%flowxdirinlet(i, j)
+        ssyd = bcdatad(nn)%flowydirinlet(i, j)
         ssy = bcdata(nn)%flowydirinlet(i, j)
+        sszd = bcdatad(nn)%flowzdirinlet(i, j)
         ssz = bcdata(nn)%flowzdirinlet(i, j)
         nnxd = bcdatad(nn)%norm(i, j, 1)
         nnx = bcdata(nn)%norm(i, j, 1)
@@ -1558,7 +1561,7 @@ contains
         a2tot = gm1*(htot-r*temp0+half*q2) + a2
 ! compute the dot product between the normal and the
 ! velocity direction. this value should be negative.
-        alphad = ssx*nnxd + ssy*nnyd + ssz*nnzd
+        alphad = ssx*nnxd + ssy*nnyd + ssz*nnzd + nnx*ssxd + nny*ssyd + nnz*sszd
         alpha = nnx*ssx + nny*ssy + nnz*ssz
 ! compute the coefficients in the quadratic equation
 ! for the magnitude of the velocity.
@@ -1632,11 +1635,11 @@ contains
 ! compute the velocities in the halo cell and use rho,
 ! rhoe and p as temporary buffers to store the total
 ! temperature, total pressure and static temperature.
-        ww1d(i, j, ivx) = ssx*qd
+        ww1d(i, j, ivx) = ssx*qd + q*ssxd
         ww1(i, j, ivx) = q*ssx
-        ww1d(i, j, ivy) = ssy*qd
+        ww1d(i, j, ivy) = ssy*qd + q*ssyd
         ww1(i, j, ivy) = q*ssy
-        ww1d(i, j, ivz) = ssz*qd
+        ww1d(i, j, ivz) = ssz*qd + q*sszd
         ww1(i, j, ivz) = q*ssz
 ! this should call prhosubsonicinlet, but it doesnt' ad
 ! correctly, so just the constant cp model is used here.

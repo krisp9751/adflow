@@ -3631,40 +3631,67 @@ contains
 
     subroutine zeroTurbWallFuncRes_block
         !
-        !       Zero turbulence residuals in the 1st internal cell adjacent to
-        !       viscous walls when wall functions prescribe the turbulence
-        !       variable directly via the curve-fit table (matching saSolve).
+        !       Enforce the exact algebraic wall-function turbulence residual
+        !       R = (w(itu1) - tu1p(y+) * rlv / rho) * volRef / turbResScale(1)
+        !       in the 1st internal cell adjacent to viscous walls (matching
+        !       saSolve's wall-function table while keeping dR/dw nonsingular
+        !       for coupled ANK/NK and discrete adjoints).
         !
         use constants
-        use blockPointers, only: dw, BCData, il, jl, kl, nViscBocos, BCFaceID
+        use blockPointers, only: dw, w, rlv, d2Wall, volRef, iblank, BCData, viscSubface, &
+                                 il, jl, kl, nViscBocos, BCFaceID
         use flowVarRefState, only: nt1, nt2
-        use inputPhysics, only: wallFunctions
+        use inputIteration, only: turbResScale
+        use inputPhysics, only: wallFunctions, turbModel
+        use turbCurveFits, only: curveTupYp
         implicit none
 
         integer(kind=intType) :: i, j, nn
-        real(kind=realType), dimension(:, :, :), pointer :: ddw
+        real(kind=realType) :: yp, tu1p(1), nuTarget, rblank, scaleFac
+        real(kind=realType), dimension(:, :, :), pointer :: ddw, ww
+        real(kind=realType), dimension(:, :), pointer :: rrlv, dd2Wall, vvRef
+        integer(kind=intType), dimension(:, :), pointer :: ib
 
         if (.not. wallFunctions) return
+        if (turbModel /= spalartAllmaras .and. turbModel /= spalartAllmarasEdwards) return
+
+        scaleFac = one / max(turbResScale(1), 1.0e-30_realType)
 
         do nn = 1, nViscBocos
             select case (BCFaceID(nn))
             case (iMin)
-                ddw => dw(2, 1:, 1:, :)
+                ddw => dw(2, 1:, 1:, :); ww => w(2, 1:, 1:, :)
+                rrlv => rlv(2, 1:, 1:); dd2Wall => d2Wall(2, :, :)
+                vvRef => volRef(2, 1:, 1:); ib => iblank(2, 1:, 1:)
             case (iMax)
-                ddw => dw(il, 1:, 1:, :)
+                ddw => dw(il, 1:, 1:, :); ww => w(il, 1:, 1:, :)
+                rrlv => rlv(il, 1:, 1:); dd2Wall => d2Wall(il, :, :)
+                vvRef => volRef(il, 1:, 1:); ib => iblank(il, 1:, 1:)
             case (jMin)
-                ddw => dw(1:, 2, 1:, :)
+                ddw => dw(1:, 2, 1:, :); ww => w(1:, 2, 1:, :)
+                rrlv => rlv(1:, 2, 1:); dd2Wall => d2Wall(:, 2, :)
+                vvRef => volRef(1:, 2, 1:); ib => iblank(1:, 2, 1:)
             case (jMax)
-                ddw => dw(1:, jl, 1:, :)
+                ddw => dw(1:, jl, 1:, :); ww => w(1:, jl, 1:, :)
+                rrlv => rlv(1:, jl, 1:); dd2Wall => d2Wall(:, jl, :)
+                vvRef => volRef(1:, jl, 1:); ib => iblank(1:, jl, 1:)
             case (kMin)
-                ddw => dw(1:, 1:, 2, :)
+                ddw => dw(1:, 1:, 2, :); ww => w(1:, 1:, 2, :)
+                rrlv => rlv(1:, 1:, 2); dd2Wall => d2Wall(:, :, 2)
+                vvRef => volRef(1:, 1:, 2); ib => iblank(1:, 1:, 2)
             case (kMax)
-                ddw => dw(1:, 1:, kl, :)
+                ddw => dw(1:, 1:, kl, :); ww => w(1:, 1:, kl, :)
+                rrlv => rlv(1:, 1:, kl); dd2Wall => d2Wall(:, :, kl)
+                vvRef => volRef(1:, 1:, kl); ib => iblank(1:, 1:, kl)
             end select
 
             do j = (BCData(nn)%jnBeg + 1), BCData(nn)%jnEnd
                 do i = (BCData(nn)%inBeg + 1), BCData(nn)%inEnd
-                    ddw(i, j, nt1:nt2) = zero
+                    yp = ww(i, j, irho) * dd2Wall(i - 1, j - 1) * viscSubface(nn)%utau(i, j) / rrlv(i, j)
+                    call curveTupYp(tu1p, yp, itu1, itu1)
+                    nuTarget = tu1p(1) * rrlv(i, j) / ww(i, j, irho)
+                    rblank = max(real(ib(i, j), realType), zero)
+                    ddw(i, j, itu1) = (ww(i, j, itu1) - nuTarget) * vvRef(i, j) * scaleFac * rblank
                 end do
             end do
         end do

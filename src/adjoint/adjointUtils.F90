@@ -867,6 +867,9 @@ contains
                         flowDomsd(nn, level, sps)%BCData(mm)%ptInlet(iBeg:iStop, jBeg:jStop), &
                         flowDomsd(nn, level, sps)%BCData(mm)%htInlet(iBeg:iStop, jBeg:jStop), &
                         flowDomsd(nn, level, sps)%BCData(mm)%ttInlet(iBeg:iStop, jBeg:jStop), &
+                        flowDomsd(nn, level, sps)%BCData(mm)%flowXdirInlet(iBeg:iStop, jBeg:jStop), &
+                        flowDomsd(nn, level, sps)%BCData(mm)%flowYdirInlet(iBeg:iStop, jBeg:jStop), &
+                        flowDomsd(nn, level, sps)%BCData(mm)%flowZdirInlet(iBeg:iStop, jBeg:jStop), &
                         flowDomsd(nn, level, sps)%BCData(mm)%turbInlet(iBeg:iStop, jBeg:jStop, nt1:nt2), &
                         flowDomsd(nn, level, sps)%BCData(mm)%ps(iBeg:iStop, jBeg:jStop), stat=ierr)
 
@@ -881,6 +884,7 @@ contains
                     allocate ( &
                         flowDomsd(nn, level, sps)%viscSubface(mm)%tau(iBeg:iStop, jBeg:jStop, 6), &
                         flowDomsd(nn, level, sps)%viscSubface(mm)%q(iBeg:iStop, jBeg:jStop, 6), &
+                        flowDomsd(nn, level, sps)%viscSubface(mm)%utau(iBeg:iStop, jBeg:jStop), &
                         stat=ierr)
                     call EChk(ierr, __FILE__, __LINE__)
                 end do viscbocoLoop
@@ -1009,6 +1013,9 @@ contains
             flowDomsd(nn, level, sps)%BCData(mm)%ptInlet = zero
             flowDomsd(nn, level, sps)%BCData(mm)%htInlet = zero
             flowDomsd(nn, level, sps)%BCData(mm)%ttInlet = zero
+            flowDomsd(nn, level, sps)%BCData(mm)%flowXdirInlet = zero
+            flowDomsd(nn, level, sps)%BCData(mm)%flowYdirInlet = zero
+            flowDomsd(nn, level, sps)%BCData(mm)%flowZdirInlet = zero
             flowDomsd(nn, level, sps)%BCData(mm)%turbInlet = zero
             flowDomsd(nn, level, sps)%BCData(mm)%ps = zero
         end do bocoLoop
@@ -1016,6 +1023,7 @@ contains
         viscbocoLoop: do mm = 1, flowDoms(nn, level, sps)%nViscBocos
             flowDomsd(nn, level, sps)%viscSubface(mm)%tau = zero
             flowDomsd(nn, level, sps)%viscSubface(mm)%q = zero
+            flowDomsd(nn, level, sps)%viscSubface(mm)%utau = zero
         end do viscbocoLoop
 
         ! For overset, the weights may be active in the comm structure. We

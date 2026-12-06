@@ -70,7 +70,7 @@ contains
 bocos:do nn=1,nbocos
 ! loop over the faces and set the state in
 ! the turbulent halo cells.
-      if (wallfunctions) then
+      if (.false.) then
         call pushcontrol3b(0)
       else
         select case  (bcfaceid(nn)) 
@@ -934,6 +934,41 @@ bocos:do nn=1,nbocos
     end do
   end subroutine bcturbinflow
 
+  subroutine bcturbinflow_b(nn)
+    use constants
+    use blockpointers
+    use flowvarrefstate
+    implicit none
+    integer(kind=inttype), intent(in) :: nn
+    integer(kind=inttype) :: i, j, l
+    do j=bcdata(nn)%jcend,bcdata(nn)%jcbeg,-1
+      do i=bcdata(nn)%icend,bcdata(nn)%icbeg,-1
+        do l=nt2,nt1,-1
+          select case (bcfaceid(nn))
+          case (imin)
+            bcdatad(nn)%turbinlet(i, j, l) = bcdatad(nn)%turbinlet(i, j, l) + two*bvti1d(i, j, l)
+            bvti1d(i, j, l) = 0.0_8
+          case (imax)
+            bcdatad(nn)%turbinlet(i, j, l) = bcdatad(nn)%turbinlet(i, j, l) + two*bvti2d(i, j, l)
+            bvti2d(i, j, l) = 0.0_8
+          case (jmin)
+            bcdatad(nn)%turbinlet(i, j, l) = bcdatad(nn)%turbinlet(i, j, l) + two*bvtj1d(i, j, l)
+            bvtj1d(i, j, l) = 0.0_8
+          case (jmax)
+            bcdatad(nn)%turbinlet(i, j, l) = bcdatad(nn)%turbinlet(i, j, l) + two*bvtj2d(i, j, l)
+            bvtj2d(i, j, l) = 0.0_8
+          case (kmin)
+            bcdatad(nn)%turbinlet(i, j, l) = bcdatad(nn)%turbinlet(i, j, l) + two*bvtk1d(i, j, l)
+            bvtk1d(i, j, l) = 0.0_8
+          case (kmax)
+            bcdatad(nn)%turbinlet(i, j, l) = bcdatad(nn)%turbinlet(i, j, l) + two*bvtk2d(i, j, l)
+            bvtk2d(i, j, l) = 0.0_8
+          end select
+        end do
+      end do
+    end do
+  end subroutine bcturbinflow_b
+
 !  differentiation of bcturbinterface in reverse (adjoint) mode (with options noisize i4 dr8 r8):
 !   gradient     of useful results: *bvtj1 *bvtj2 *w *bvtk1 *bvtk2
 !                *bvti1 *bvti2
@@ -1194,21 +1229,23 @@ bocos:do nn=1,nbocos
 ! determine the kind of boundary condition for this subface.
       select case  (bctype(nn)) 
       case (nswalladiabatic, nswallisothermal) 
-        call pushcontrol2b(2)
+        call pushcontrol3b(2)
+      case (subsonicinflow, supersonicinflow, massbleedinflow)
+        call pushcontrol3b(4)
       case (symm, symmpolar, eulerwall) 
-        call pushcontrol2b(3)
+        call pushcontrol3b(3)
       case (farfield) 
-        call pushcontrol2b(1)
-      case (slidinginterface, oversetouterbound, domaininterfaceall, &
+        call pushcontrol3b(1)
+      case (b2bmismatch, slidinginterface, oversetouterbound, domaininterfaceall, &
 &     domaininterfacerhouvw, domaininterfacep, domaininterfacerho, &
 &     domaininterfacetotal) 
-        call pushcontrol2b(0)
+        call pushcontrol3b(0)
       case default
-        call pushcontrol2b(3)
+        call pushcontrol3b(3)
       end select
     end do bocos
     do nn=nbocos,1,-1
-      call popcontrol2b(branch)
+      call popcontrol3b(branch)
       if (branch .lt. 2) then
         if (branch .eq. 0) then
           call bcturbinterface_b(nn)
@@ -1217,6 +1254,8 @@ bocos:do nn=1,nbocos
         end if
       else if (branch .eq. 2) then
         call bcturbwall_b(nn)
+      else if (branch .eq. 4) then
+        call bcturbinflow_b(nn)
       end if
     end do
     do j=je,1,-1
@@ -1326,7 +1365,7 @@ bocos:do nn=1,nbocos
 ! inflow or outflow, depends on the local conditions.
         call bcturbfarfield(nn)
 !=============================================================
-      case (slidinginterface, oversetouterbound, domaininterfaceall, &
+      case (b2bmismatch, slidinginterface, oversetouterbound, domaininterfaceall, &
 &     domaininterfacerhouvw, domaininterfacep, domaininterfacerho, &
 &     domaininterfacetotal) 
 ! sliding mesh interface, overset outer boudaries, and

@@ -6774,6 +6774,22 @@ class ADFLOW(AeroSolver):
         """Explicitly trigger an update of all turbomachinery BCs on grid level."""
         self.adflow.turbobc.updateturbobcs(int(level), bool(forceUpdate))
 
+    def updateTurboBCsSteady(self, level=1):
+        """Evaluate exact unrelaxed (relax=1.0) steady-state turbomachinery BCs on grid level."""
+        self.adflow.turbobc_ad.updateturbobcs_steady(int(level))
+
+    def setRadEqOutflowPMidSeed(self, idx, pMidDot):
+        """Set forward tangent seed pMidSId for 1-based radial-equilibrium outflow idx."""
+        self.adflow.turbobc_ad.setradeqoutflowpmidseed(int(idx), float(pMidDot))
+
+    def getRadEqOutflowPMidSens(self, idx):
+        """Return reverse adjoint sensitivity dJ/dpMidSI for 1-based radial-equilibrium outflow idx."""
+        return float(self.adflow.turbobc_ad.getradeqoutflowpmidsens(int(idx)))
+
+    def updateGGIGeometry(self, level=1):
+        """Smoothly update GGI supermesh facetS/facetX/residualS/stencilWeight from current x, si/sj/sk."""
+        self.adflow.ggiinterface.updateggigeometry(int(level))
+
     def getMixingPlaneMassFlows(self, mpIndex):
         """Return (mdotUp, mdotDown) in kg/s for 1-based mixing plane index mpIndex."""
         return self.adflow.turbobc.getmixingplanemassflows(int(mpIndex))
